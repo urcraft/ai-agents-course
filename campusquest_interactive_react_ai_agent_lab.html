@@ -618,11 +618,12 @@
           <select id="select-provider" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"></select>
         </div>
 
-        <div>
+        <div id="lab-key-fields">
           <label for="input-api-key" class="block font-bold text-slate-700 mb-1">API Key</label>
           <input id="input-api-key" type="password" autocomplete="off" spellcheck="false" class="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
-          <p class="text-[11px] text-slate-500 mt-1"><a id="link-get-key" href="#" target="_blank" rel="noreferrer" class="underline">Get a key</a>. Settings are shared with the <a href="index.html" class="underline">course home page</a> and stay in this browser. <span id="provider-note"></span> If a live request fails, the app falls back to the Built-in Simulator.</p>
+          <p class="text-[11px] text-slate-500 mt-1"><a id="link-get-key" href="#" target="_blank" rel="noreferrer" class="underline">Get a key</a>. Settings are shared with the <a href="index.html" class="underline">course home page</a> and stay in this browser. <span id="provider-note-key"></span> If a live request fails, the app falls back to the Built-in Simulator.</p>
         </div>
+        <p id="local-note" class="text-[11px] text-slate-500 -mt-2" hidden><span id="provider-note-local"></span> If it fails, the app falls back to the Built-in Simulator.</p>
 
         <div>
           <div class="flex items-center justify-between mb-1">
@@ -1276,7 +1277,34 @@
     /* =========================================================================
        5. LIVE GEMINI API + SMART BUILT-IN REACT SIMULATOR
        ========================================================================= */
+    /* In-browser model: ask before the first (large) download, and show progress while it loads. */
+    let localStatusLabel = "";
+    async function ensureLocalModel() {
+      if (!CP.needsNoKey(state.provider) || CP.local.isLoaded(state.model)) return;
+      const info = CP.local.MODELS[state.model];
+      if (!info) throw new Error("choose an in-browser model in Settings");
+      if (!(await CP.local.supported())) throw new Error("WebGPU isn't available in this browser. Try a recent Chrome or Edge");
+      if (!(await CP.local.isCached(state.model))) {
+        const ok = window.confirm(`Scout's in-browser model (${state.model}) needs a one-time download of about ${(info.sizeMB / 1000).toFixed(1)} GB from Hugging Face. Your browser keeps it for later visits.\n\nDownload it now? Cancel uses the Built-in Simulator instead.`);
+        if (!ok) throw new Error("model download cancelled");
+      }
+      await CP.local.load(state.model);
+    }
+    CP.local.onStatus(ev => {
+      if (!state.running || !CP.needsNoKey(state.provider)) return;
+      if (ev.phase === "download") {
+        const mb = (n) => Math.round(n / 1e6);
+        setStatus("amber", ev.loadedBytes ? `Loading ${state.model} into your browser: ${mb(ev.loadedBytes)} of ~${mb(ev.totalBytes)} MB` : `Loading ${state.model} into your browser...`);
+      } else if (ev.phase === "loaded") {
+        setStatus("violet", `${state.model} is ready. Scout is thinking...`);
+      } else if (ev.phase === "generating") {
+        setStatus("violet", `${localStatusLabel} is thinking on your computer${ev.tokens ? ` · ${ev.tokens} tokens` : ""}...`);
+      }
+    });
+
     async function callLiveStep() {
+      await ensureLocalModel();
+      localStatusLabel = `Scout (${providerShort()} · ${state.model})`;
       const activeDecls = TOOL_DEFS
         .filter(t => state.enabledTools.has(t.name))
         .map(t => t.schema);
@@ -1821,6 +1849,8 @@
       if (state.engineMode === "live") {
         setStatus("violet", `Asking ${providerShort()} · ${state.model} with zero tools...`);
         try {
+          await ensureLocalModel();
+          localStatusLabel = `${providerShort()} · ${state.model}`;
           const res = await CP.callModel({
             provider: state.provider,
             key: state.apiKey.trim(),
@@ -2617,7 +2647,9 @@
           ? JSON.stringify(state.lastApiPayload, null, 2)
           : "Run a step with a live model to inspect the JSON request and response payload (API key excluded).";
         el.innerHTML = `
-          <p class="text-slate-600 mb-2">Latest ${escapeHtml(state.lastApiPayload ? state.lastApiPayload.provider : "model")} API exchange (the API key is sent in a header and is not shown):</p>
+          <p class="text-slate-600 mb-2">${state.lastApiPayload && state.lastApiPayload.provider === CP.PROVIDERS.local.label
+            ? "Latest exchange with the in-browser model. It ran on this computer, so nothing was sent anywhere. The raw <code>text</code> shows the model's reasoning (before <code>&lt;/think&gt;</code>) and its tool call:"
+            : `Latest ${escapeHtml(state.lastApiPayload ? state.lastApiPayload.provider : "model")} API exchange (the API key is sent in a header and is not shown):`}</p>
           <pre class="p-3.5 rounded-xl bg-slate-900 text-emerald-300 font-mono text-[11px] overflow-x-auto leading-relaxed">${escapeHtml(txt)}</pre>
         `;
       } else {
@@ -2664,18 +2696,21 @@
       modelPicker.clear();
       document.getElementById("link-get-key").href = info.keyLink;
       document.getElementById("link-get-key").textContent = `Get a ${info.short} key`;
-      document.getElementById("provider-note").textContent = info.note;
+      document.getElementById("provider-note-key").textContent = info.local ? "" : info.note;
+      document.getElementById("provider-note-local").textContent = info.local ? info.note : "";
+      document.getElementById("lab-key-fields").hidden = !!info.local;
+      document.getElementById("local-note").hidden = !info.local;
       document.getElementById("model-status").textContent = info.defaultModel
         ? `Suggested: ${info.defaultModel}.`
         : "Load models to pick one your key can use, or type a model ID.";
-      if (profile.key || p === "openrouter") loadModelOptions(false);
+      if (profile.key || p === "openrouter" || info.local) loadModelOptions(false);
     }
     async function loadModelOptions(force) {
       const p = settingsProvider;
       const version = ++modelListVersion;
       const key = document.getElementById("input-api-key").value.trim();
       const status = document.getElementById("model-status");
-      if (!key && p !== "openrouter") { status.textContent = "Paste a key first, then load models."; return; }
+      if (!key && p !== "openrouter" && !CP.needsNoKey(p)) { status.textContent = "Paste a key first, then load models."; return; }
       status.textContent = "Loading models...";
       try {
         const list = await CP.listModels(p, key, force);
@@ -2814,9 +2849,14 @@
         renderSettingsModalState();
       });
       document.getElementById("btn-save-settings").addEventListener("click", () => {
-        const key = document.getElementById("input-api-key").value.trim();
+        const local = CP.needsNoKey(settingsProvider);
+        const key = local ? "" : document.getElementById("input-api-key").value.trim();
         const model = document.getElementById("select-model").value.trim();
-        if (state.engineMode === "live" && (!key || !model)) {
+        if (state.engineMode === "live" && local && !CP.local.MODELS[model]) {
+          showToast("Choose one of the listed in-browser models, or the Built-in Simulator.", "rose");
+          return;
+        }
+        if (state.engineMode === "live" && !local && (!key || !model)) {
           showToast("Live mode needs an API key and a model. Add them, or choose the Built-in Simulator.", "rose");
           return;
         }
@@ -2833,16 +2873,17 @@
       });
 
       document.getElementById("btn-test-key").addEventListener("click", async () => {
-        const key = document.getElementById("input-api-key").value.trim();
+        const local = CP.needsNoKey(settingsProvider);
+        const key = local ? "" : document.getElementById("input-api-key").value.trim();
         const model = document.getElementById("select-model").value.trim();
-        if (!key || !model) {
-          showToast("Please enter an API key and a model first.", "rose");
+        if ((!key && !local) || !model) {
+          showToast(local ? "Please choose a model first." : "Please enter an API key and a model first.", "rose");
           return;
         }
-        showToast(`Testing connection to ${model}...`, "violet");
+        showToast(local ? "Checking WebGPU..." : `Testing connection to ${model}...`, "violet");
         try {
           await CP.testConnection({ provider: settingsProvider, key, model });
-          showToast(`Connected to ${model} successfully!`, "emerald");
+          showToast(local ? `WebGPU works here. ${model} downloads the first time Scout thinks.` : `Connected to ${model} successfully!`, "emerald");
         } catch (err) {
           showToast(`Connection failed: ${err.message}. Built-in Simulator is ready as fallback.`, "amber");
         }

@@ -134,7 +134,7 @@
     </section>
 
     <section class="card banner" aria-labelledby="banner-title">
-      <p id="banner-title"><strong id="banner-strong">Optional: connect a live model.</strong> <span id="banner-text">Every lab has a built-in simulator. Add your own API key once here (Gemini, OpenAI, Claude or OpenRouter) and the labs use a real model.</span></p>
+      <p id="banner-title"><strong id="banner-strong">Optional: connect a live model.</strong> <span id="banner-text">Every lab has a built-in simulator. Add your own API key once here (Gemini, OpenAI, Claude or OpenRouter), or run a small model in your browser with no key, and the labs use a real model.</span></p>
       <button id="open-settings-2" class="btn amber" type="button">🔑 Manage API key</button>
     </section>
 
@@ -180,7 +180,7 @@
   </main>
 
   <footer>
-    <div class="wrap">Your API key never leaves your browser except in requests to the model provider you choose. The labs work without one.</div>
+    <div class="wrap">Your API key never leaves your browser except in requests to the model provider you choose. The labs work without one, and the in-browser model needs no key at all.</div>
   </footer>
 
 
@@ -199,6 +199,7 @@
         <label for="provider">Provider</label>
         <select id="provider"></select>
 
+        <div id="key-fields">
         <label for="api-key">API key</label>
         <div class="row">
           <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste this provider's API key" />
@@ -208,6 +209,7 @@
 
         <label class="check"><input id="remember" type="checkbox" /> Remember on this browser</label>
         <p class="note">By default the key is kept in this tab's session storage and is cleared when you close the tab. Ticking "Remember" saves it in local storage instead. Neither is a secret vault: other pages on this GitHub Pages site can read it. Keys are stored separately for each provider. Don't use a shared computer for this.</p>
+        </div>
 
         <div class="row" style="align-items:flex-end;justify-content:space-between">
           <label for="model">Model</label>
@@ -247,11 +249,13 @@
       const cfg = CP.getActiveConfig();
       const info = CP.PROVIDERS[cfg.provider];
       $("key-dot").classList.toggle("ok", cfg.ready);
-      $("key-label").textContent = cfg.ready ? `${info.short} · ${cfg.model}` : (cfg.key ? "Choose a model" : "Add API key");
+      $("key-label").textContent = cfg.ready ? `${info.short} · ${cfg.model}` : (cfg.key || info.local ? "Choose a model" : "Add API key");
       $("banner-strong").textContent = cfg.ready ? "Live model connected." : "Optional: connect a live model.";
       $("banner-text").textContent = cfg.ready
-        ? `Labs will use ${cfg.model} from ${info.label} with your key${cfg.remembered ? "" : " (this tab only)"}. You can still switch to the simulator inside each lab.`
-        : "Every lab has a built-in simulator. Add your own API key once here (Gemini, OpenAI, Claude or OpenRouter) and the labs use a real model.";
+        ? (info.local
+          ? `Labs will run ${cfg.model} on this computer, with no key. The first run downloads the model. You can still switch to the simulator inside each lab.`
+          : `Labs will use ${cfg.model} from ${info.label} with your key${cfg.remembered ? "" : " (this tab only)"}. You can still switch to the simulator inside each lab.`)
+        : "Every lab has a built-in simulator. Add your own API key once here (Gemini, OpenAI, Claude or OpenRouter), or run a small model in your browser with no key, and the labs use a real model.";
     }
 
     function setMessage(text, kind) {
@@ -274,25 +278,31 @@
       $("key-link").href = info.keyLink;
       $("key-link").textContent = `Get a key from ${info.label} ↗`;
       $("provider-note").textContent = info.note;
-      $("model-status").textContent = info.defaultModel
+      $("key-fields").style.display = info.local ? "none" : "";
+      $("forget").style.display = info.local ? "none" : "";
+      $("model-status").textContent = info.local
+        ? `Suggested: ${info.defaultModel}. Click the model box to choose.`
+        : info.defaultModel
         ? `Suggested: ${info.defaultModel}. Load models to see everything your key can use.`
         : "Load models to choose from the models your key can use, or type a model ID.";
       setMessage("");
-      if (profile.key || p === "openrouter") loadModels(false);
+      if (profile.key || p === "openrouter" || info.local) loadModels(false);
     }
 
     async function loadModels(force) {
       const p = editing;
       const version = ++modelsVersion;
       const key = $("api-key").value.trim();
-      if (!key && p !== "openrouter") { $("model-status").textContent = "Paste a key first, then load models."; return; }
+      if (!key && p !== "openrouter" && !CP.needsNoKey(p)) { $("model-status").textContent = "Paste a key first, then load models."; return; }
       $("model-status").textContent = "Loading models…";
       try {
         const list = await CP.listModels(p, key, force);
         if (version !== modelsVersion) return;
         modelPicker.setModels(list.models);
         const free = list.models.filter((m) => m.free).length;
-        $("model-status").textContent = `${list.models.length} models${free ? `, ${free} free` : ""}${list.cached ? " (cached)" : ""}. Click the model box to pick one, or type to filter. A listed model isn't guaranteed to support tools.`;
+        $("model-status").textContent = CP.needsNoKey(p)
+          ? `${list.models.length} models tested with the labs. Click the model box to choose.`
+          : `${list.models.length} models${free ? `, ${free} free` : ""}${list.cached ? " (cached)" : ""}. Click the model box to pick one, or type to filter. A listed model isn't guaranteed to support tools.`;
         if (!$("model").value && list.models.length) {
           const suggested = CP.PROVIDERS[p].defaultModel;
           $("model").value = suggested && list.models.some((m) => m.id === suggested) ? suggested : "";
@@ -323,10 +333,12 @@
 
     $("settings-form").addEventListener("submit", (e) => {
       e.preventDefault();
-      const key = $("api-key").value.trim();
+      const local = CP.needsNoKey(editing);
+      const key = local ? "" : $("api-key").value.trim();
       const model = $("model").value.trim();
-      const remembered = $("remember").checked;
-      if (key && !model) { setMessage("Choose or type a model before saving.", "err"); return; }
+      const remembered = !local && $("remember").checked;
+      if ((key || local) && !model) { setMessage("Choose or type a model before saving.", "err"); return; }
+      if (local && !CP.local.MODELS[model]) { setMessage("Choose one of the listed in-browser models.", "err"); return; }
       if (!CP.saveProfile(editing, { key, model, remembered })) {
         setMessage("Couldn't write to browser storage. The labs won't see these settings.", "err");
         return;
@@ -345,14 +357,17 @@
     };
 
     $("test").onclick = async () => {
-      const key = $("api-key").value.trim();
+      const local = CP.needsNoKey(editing);
+      const key = local ? "" : $("api-key").value.trim();
       const model = $("model").value.trim();
-      if (!key) { setMessage("Paste a key first.", "err"); return; }
+      if (!key && !local) { setMessage("Paste a key first.", "err"); return; }
       if (!model) { setMessage("Choose a model first.", "err"); return; }
-      setMessage(`Testing ${model}…`);
+      setMessage(local ? "Checking WebGPU…" : `Testing ${model}…`);
       try {
         await CP.testConnection({ provider: editing, key, model });
-        setMessage("✓ Connected. Press Save to use it in the labs.", "ok");
+        setMessage(local
+          ? `✓ WebGPU works in this browser. The model (about ${(CP.local.MODELS[model].sizeMB / 1000).toFixed(1)} GB) downloads the first time a lab uses it. Press Save.`
+          : "✓ Connected. Press Save to use it in the labs.", "ok");
       } catch (err) {
         setMessage(`✗ ${err.message}`, "err");
       }

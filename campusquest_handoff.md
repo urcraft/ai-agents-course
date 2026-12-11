@@ -50,8 +50,8 @@ The app lives in one HTML file (`campusquest_interactive_react_ai_agent_lab.html
 ### Global `state` Object
 - `missionIndex` (`0..3`, where 3 is the sandbox), `completedMissions` (`Set` of mission IDs)
 - `onboardingStep` (`0..2`), `quizQuestionIndex` (`0..2`)
-- `engineMode`: `"live"` | `"sim"` (starts as `"live"` only when the active provider has a stored key and model)
-- `provider`: `"gemini"` | `"openai"` | `"anthropic"` | `"openrouter"`, from `ai-agent-course:provider`
+- `engineMode`: `"live"` | `"sim"` (starts as `"live"` only when the active provider has a stored key and model; the keyless `"local"` provider needs only a model)
+- `provider`: `"gemini"` | `"openai"` | `"anthropic"` | `"openrouter"` | `"local"`, from `ai-agent-course:provider`
 - `apiKey`, `model`: the active provider's settings from `ai-agent-course:key:<provider>` (localStorage if "Remember" was ticked, otherwise sessionStorage) and `ai-agent-course:model:<provider>`. No key is bundled.
 - `traceView`: `"story"` (plain English for non-technical students) | `"json"` (raw payload view for CS students)
 - `autoRun`: `boolean` (when `false`, execution pauses before each LLM call and each tool execution so the student clicks **Ask Scout to Think →** and **Execute Tool (Act as App) ⚡**)
@@ -74,7 +74,7 @@ The app lives in one HTML file (`campusquest_interactive_react_ai_agent_lab.html
   1. Appends user goal to `chatMessages`, `geminiHistory`, and `trace`.
   2. Loops up to `state.maxLoops`:
      - Calls `waitForUserStep(...)` unless `state.autoRun` is checked.
-     - Invokes `callLiveStep()`, which calls `CourseProviders.callModel()` from `shared/providers.js` for the selected provider. **Automatic Fallback:** If the live call fails (network, quota, key error), it switches `state.engineMode = "sim"`, displays a toast, and calls `simulatorStepWithHistory(userPrompt)`.
+     - Invokes `callLiveStep()`, which first runs `ensureLocalModel()` (in-browser provider only: checks WebGPU, asks with `confirm()` before the first download, then loads the model while `CP.local.onStatus` shows progress in the status line) and then calls `CourseProviders.callModel()` from `shared/providers.js` for the selected provider. **Automatic Fallback:** If the live call fails (network, quota, key error), it switches `state.engineMode = "sim"`, displays a toast, and calls `simulatorStepWithHistory(userPrompt)`.
      - `state.geminiHistory` holds the conversation in Gemini `contents` shape for every provider. Tool calls and results carry an `id`; model turns also keep a provider-native copy (`native`) so they replay exactly. Simulator steps are written to the history too, so switching to a live model mid-run keeps tool calls and results paired.
      - If `stepResult.kind === "tool_call"`: logs `thought` and `tool_call` in `state.trace`, pauses via `waitForUserStep("Execute Tool (Act as App) ⚡", ...)`, executes `executeCampusTool(name, args)`, animates the SVG signal beam (`animateToolSignal(buildingId, isError)`), appends a `functionResponse` turn (with the call's `id`) to `geminiHistory`, and logs the `observation`.
      - If `stepResult.kind === "answer"`: logs final answer, plays success chime, and checks `MISSIONS[state.missionIndex].checkWin(state.world, state.trace)` to reveal `#btn-open-quiz`.
@@ -89,7 +89,7 @@ The app lives in one HTML file (`campusquest_interactive_react_ai_agent_lab.html
 - `#modal-quiz`: Multi-question mastery check (`renderQuizQuestion()`).
 - `#modal-grad`: Completion screen with confetti and 4-concept recap.
 - `#modal-hood`: 4 tabs (`prompt`, `tools`, `payload`, `cheatsheet`) rendered by `renderHoodTab(tab)`.
-- `#modal-settings`: Engine mode selector, provider selector, API key input, model field with **Load models** (provider model list, cached 24 h), and **Test Connection** (`#btn-test-key`). Saving writes the same storage the course home page uses.
+- `#modal-settings`: Engine mode selector, provider selector, API key input (`#lab-key-fields`, hidden for the in-browser provider, which shows `#local-note` instead), model field with **Load models** (provider model list, cached 24 h), and **Test Connection** (`#btn-test-key`). Saving writes the same storage the course home page uses.
 
 ---
 

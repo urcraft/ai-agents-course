@@ -16,6 +16,8 @@ There is no build step, no package manager and no framework. Every file is serve
 | `index.html` | Course home page: lab list plus the model settings dialog (provider, API key, model). Plain HTML/CSS/JS. |
 | `shared/providers.js` | Shared provider layer loaded by every page as a classic `<script>`; exposes `window.CourseProviders`. Handles settings storage, model lists and requests for Gemini, OpenAI, Anthropic and OpenRouter. |
 | `shared/model-picker.js` | Searchable model dropdown (`window.CourseModelPicker.attach(input)`) used by the settings forms instead of `<datalist>`. Load it after `providers.js` on any page with a model field. |
+| `shared/local-model-worker.js` | Module worker started by `providers.js` for the keyless `local` provider. Runs Transformers.js 4.2.0 (pinned, from jsDelivr) on WebGPU. |
+| `experiments/local-model-test.html` | Standalone harness that runs CampusQuest's three missions against an in-browser model and reports pass/fail and speed. Not linked from the site. |
 | `campusquest_interactive_react_ai_agent_lab.html` | CampusQuest lab. One large file with inline `<style>`/`<script>`; uses Tailwind, Lucide and canvas-confetti from CDNs. |
 | `campusquest_handoff.md` | Architecture notes for CampusQuest (state, missions, tools, loop). Read it before changing the lab. |
 | `README.md` | Public description of the course, providers and key handling. |
@@ -56,6 +58,15 @@ Opening files directly (`file://`) mostly works, but browser storage is shared d
 - `listModels()` marks OpenRouter models with zero price or a `:free` suffix as `free: true`. The cache key is versioned (`models:v2:`); bump it when the cached shape changes.
 - OpenCode Zen was checked and can't be added: its `/models` endpoint allows CORS, but `/chat/completions` answers the preflight with 404, so browsers block it.
 - To add a provider: add it to `PROVIDERS`, then handle it in `headers()`, `buildRequest()`, `normalizeResponse()` and `listModels()`.
+
+### In-browser provider (`local`)
+
+- `PROVIDERS.local` has `local: true`: no key (`needsNoKey()`), and `getActiveConfig().ready` only needs a model. `callModel()` sends it to `callLocal()`, which posts chat-template messages to the worker; nothing goes over the network except the one-time weight download from huggingface.co and the library from cdn.jsdelivr.net.
+- Models are listed in `LOCAL_MODELS` (id → repo, dtype, size). Both are LiquidAI LFM2.5 models, which write calls as `<|tool_call_start|>[name(arg='v')]<|tool_call_end|>`; `parseLfmCall()` reads that (and JSON). Only the first call is kept, and the replayed turn (`native.value`) is rewritten to that one call. The 2.6B model always reasons first (`…</think>`); the reasoning becomes a `{ text, thought: true }` part.
+- `CourseProviders.local` exposes `supported()`, `isCached(model)`, `isLoaded(model)`, `load(model)` and `onStatus(fn)` for download/generation progress. Pages must ask before the first download (CampusQuest's `ensureLocalModel()` uses `confirm()` when `isCached()` is false).
+- If the worker reports an error (for example "Device was lost" when an integrated GPU runs out of memory or time), it is terminated and the next call starts a fresh one; the lab falls back to the simulator as for any live failure.
+- Tested Dec 2026 on an AMD Radeon 780M (integrated) with `experiments/local-model-test.html`: LFM2.5-2.6B passed M1–M3 (20–40 s per step); LFM2.5-1.2B passed M1–M2 but gave up on M3; Qwen3.5-2B lost the GPU once prompts passed ~650 tokens, so it isn't offered. Each step re-reads the whole conversation (no KV-cache reuse yet), which is most of the time per step.
+- The desktop app's built-in browser pane can't store the weights in Cache Storage (`Cache.put` fails), so it downloads them on every load there; test caching in a normal Chrome.
 
 ## Adding a lab
 

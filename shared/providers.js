@@ -57,9 +57,35 @@
       keyLink: "https://platform.claude.com/settings/keys",
       defaultModel: "",
       note: "Direct browser access is enabled for your own Claude API key. Your key is sent only to api.anthropic.com."
+    },
+    local: {
+      label: "In-browser model (no key)",
+      short: "In-browser",
+      local: true, // runs on this computer with WebGPU; no key, no requests with your prompts
+      endpoint: "",
+      models: "",
+      keyLink: "https://huggingface.co/LiquidAI",
+      defaultModel: "lfm2.5-2.6b",
+      note: "Runs a small open model on your own computer's graphics chip (WebGPU), so no key is needed and your prompts never leave this browser. The first run downloads the model from Hugging Face (1.5 GB for the recommended one) and the browser keeps it for later visits. Needs a recent Chrome or Edge and about 8 GB of RAM. Each step can take 20–40 seconds on a laptop."
     }
   };
   const IDS = Object.keys(PROVIDERS);
+
+  /* Models offered by the "local" provider. LFM2.5 models write tool calls as
+   * <|tool_call_start|>[name(arg='value')]<|tool_call_end|>. Others were tested and left out:
+   * Qwen3.5 2B lost the GPU ("Device was lost") on integrated graphics once prompts passed ~650 tokens. */
+  const LOCAL_MODELS = {
+    "lfm2.5-2.6b": {
+      repo: "LiquidAI/LFM2.5-2.6B-ONNX", dtype: "q4f16", sizeMB: 1540,
+      name: "LFM2.5 2.6B (recommended): 1.5 GB download, shows its reasoning"
+    },
+    "lfm2.5-1.2b": {
+      repo: "LiquidAI/LFM2.5-1.2B-Instruct-ONNX", dtype: "q4f16", sizeMB: 760,
+      name: "LFM2.5 1.2B: 0.8 GB download, faster, but often gives up after a tool error"
+    }
+  };
+  // Resolve the worker next to this file, so it works under any site path.
+  const SCRIPT_SRC = (document.currentScript && document.currentScript.src) || location.href;
 
   // Drop model-list caches written by older versions of this file.
   try {
@@ -75,6 +101,7 @@
   const modelName = (p) => PREFIX + "model:" + p;
 
   function isProvider(p) { return Object.prototype.hasOwnProperty.call(PROVIDERS, p); }
+  function needsNoKey(p) { return isProvider(p) && !!PROVIDERS[p].local; }
 
   function getActiveProvider() {
     try {
@@ -119,7 +146,7 @@
   function getActiveConfig() {
     const provider = getActiveProvider();
     const profile = loadProfile(provider);
-    return { provider, ...profile, ready: !!(profile.key && profile.model) };
+    return { provider, ...profile, ready: !!((profile.key || needsNoKey(provider)) && profile.model) };
   }
 
   /* --------------------------------------------------------------- requests */
@@ -266,6 +293,27 @@
 
     const schemas = tools.map((t) => ({ name: t.name, description: t.description, parameters: jsonSchema(t.parameters) }));
 
+    if (p === "local") {
+      // Chat-template messages for Transformers.js. Model turns are replayed as the model wrote them.
+      const messages = [{ role: "system", content: req.system }];
+      for (const c of contents) {
+        const n = native(c);
+        if (n) { messages.push({ role: "assistant", content: n }); continue; }
+        if (c.role === "model") {
+          const parts = c.parts || [];
+          const text = parts.filter((part) => part.text && !part.thought).map((part) => part.text).join("\n");
+          const call = parts.find((part) => part.functionCall);
+          messages.push({ role: "assistant", content: text + (call ? lfmCall(call.functionCall.name, call.functionCall.args) : "") });
+          continue;
+        }
+        for (const part of c.parts || []) {
+          if (part.functionResponse) messages.push({ role: "tool", content: JSON.stringify(part.functionResponse.response) });
+          else if (part.text) messages.push({ role: "user", content: part.text });
+        }
+      }
+      return { model: LOCAL_MODELS[model] ? LOCAL_MODELS[model].repo : model, messages, tools: schemas.map((t) => ({ type: "function", function: t })) };
+    }
+
     if (p === "openai") {
       const input = contents.flatMap((c) => {
         const n = native(c);
@@ -353,10 +401,81 @@
     return { __invalid_arguments: String(value) };
   }
 
+  /* ------------------------------------------------- in-browser tool calls */
+
+  /** One call in LFM's pythonic syntax, quoted the way its chat template quotes arguments. */
+  function lfmCall(name, args) {
+    const fmt = (v) => typeof v === "string"
+      ? "'" + v.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\n/g, "\\n") + "'"
+      : JSON.stringify(v);
+    const list = Object.entries(args || {}).map(([k, v]) => `${k}=${fmt(v)}`).join(", ");
+    return `<|tool_call_start|>[${name}(${list})]<|tool_call_end|>`;
+  }
+
+  /** First call in "<|tool_call_start|>[f(a='x', b=2), g()]<|tool_call_end|>" (JSON also accepted). */
+  function parseLfmCall(body) {
+    body = body.trim();
+    try {
+      const j = JSON.parse(body);
+      const c = Array.isArray(j) ? j[0] : j;
+      if (c && typeof c.name === "string") return { name: c.name, args: c.arguments || c.parameters || {} };
+    } catch (_) {}
+    body = body.replace(/^\[\s*/, "");
+    const m = body.match(/^([A-Za-z_]\w*)\s*\(/);
+    if (!m) return null;
+    const args = {};
+    let i = m[0].length;
+    const re = /\s*,?\s*(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\{[^}]*\}|\[[^\]]*\]|[^,)\s]+)/y;
+    for (;;) {
+      re.lastIndex = i;
+      const a = re.exec(body);
+      if (!a) break;
+      i = re.lastIndex;
+      let v = a[2];
+      if (/^["']/.test(v)) {
+        v = v.slice(1, -1).replace(/\\n/g, "\n").replace(/\\(["'\\])/g, "$1");
+      } else {
+        try { v = JSON.parse(v); } catch (_) { v = v === "True" ? true : v === "False" ? false : v === "None" ? null : v; }
+      }
+      args[a[1]] = v;
+    }
+    return { name: m[1], args };
+  }
+
+  /** Split a local model's raw reply into reasoning, visible text and at most one tool call. */
+  function normalizeLocal(text) {
+    let reasoning = "";
+    let rest = text;
+    const end = text.indexOf("</think>");
+    if (end !== -1) {
+      reasoning = text.slice(0, end).replace(/^\s*<think>/, "").trim();
+      rest = text.slice(end + "</think>".length);
+    }
+    const start = rest.indexOf("<|tool_call_start|>");
+    let call = null;
+    let visible = rest;
+    if (start !== -1) {
+      const stop = rest.indexOf("<|tool_call_end|>", start);
+      const body = rest.slice(start + "<|tool_call_start|>".length, stop === -1 ? undefined : stop);
+      call = parseLfmCall(body);
+      if (!call) throw new Error("the model wrote a tool call that couldn't be read: " + body.slice(0, 120));
+      visible = rest.slice(0, start) + (stop === -1 ? "" : rest.slice(stop + "<|tool_call_end|>".length));
+    }
+    visible = visible.replace(/<\|[a-z_]+\|>/g, "").trim();
+    const parts = [];
+    if (reasoning) parts.push({ text: reasoning, thought: true });
+    if (visible) parts.push({ text: visible });
+    if (call) parts.push({ functionCall: { id: newCallId(), name: call.name, args: call.args } });
+    // Replay one call per step, the way the labs run tools (parallel calls are dropped).
+    const replay = (reasoning ? "<think>" + reasoning + "</think>" : "") + visible + (call ? lfmCall(call.name, call.args) : "");
+    return { role: "model", parts, native: { provider: "local", value: replay } };
+  }
+
   /** Convert a provider response into a Gemini-style model turn (with `native`). */
   function normalizeResponse(p, data) {
     const parts = [];
     let native;
+    if (p === "local") return normalizeLocal(data.text || "");
     if (p === "gemini") {
       const cand = data.candidates && data.candidates[0];
       if (!cand || !cand.content || !cand.content.parts) {
@@ -427,6 +546,7 @@
    */
   async function callModel({ provider, key, model, system, contents, tools, temperature, thoughts }) {
     if (!isProvider(provider)) throw new Error("unknown provider " + provider);
+    if (needsNoKey(provider)) return callLocal({ model, system, contents, tools });
     if (!key) throw new Error("no API key set. Add one on the course home page or in Settings");
     if (!model) throw new Error("no model selected. Choose one on the course home page or in Settings");
     const body = buildRequest(provider, model, { system, contents, tools, temperature, thoughts });
@@ -448,6 +568,12 @@
 
   /** Small request to check a key + model. Resolves to true or throws with the provider's message. */
   async function testConnection({ provider, key, model }) {
+    if (needsNoKey(provider)) {
+      // Don't download a model just to test: check the model id and that WebGPU works here.
+      if (!LOCAL_MODELS[model]) throw new Error("choose one of the listed in-browser models");
+      if (!(await local.supported())) throw new Error("WebGPU isn't available in this browser. Try a recent Chrome or Edge on a computer with a graphics chip");
+      return true;
+    }
     await callModel({
       provider, key, model,
       system: "You are a connection test.",
@@ -455,6 +581,120 @@
       tools: []
     });
     return true;
+  }
+
+  /* ------------------------------------------------------ in-browser model */
+
+  /**
+   * The "local" provider runs the model in a worker (shared/local-model-worker.js) with
+   * Transformers.js on WebGPU. One model is kept loaded per page. If the worker fails
+   * (for example the GPU is lost), it is stopped and the next call starts a fresh one.
+   */
+  const local = (() => {
+    let worker = null;
+    let loadedModel = null;
+    let loadPromise = null;
+    let loadSettle = null;
+    let seq = 0;
+    let gpuCheck = null;
+    const pending = new Map();
+    const listeners = new Set();
+    const emit = (event) => listeners.forEach((fn) => { try { fn(event); } catch (_) {} });
+
+    function reset(reason) {
+      if (worker) worker.terminate();
+      worker = null;
+      loadedModel = null;
+      if (loadSettle) loadSettle.reject(new Error(reason));
+      loadPromise = null;
+      loadSettle = null;
+      for (const p of pending.values()) p.reject(new Error(reason));
+      pending.clear();
+    }
+
+    function getWorker() {
+      if (worker) return worker;
+      worker = new Worker(new URL("local-model-worker.js", SCRIPT_SRC), { type: "module" });
+      worker.onmessage = (e) => {
+        const msg = e.data || {};
+        if (msg.type === "progress") emit({ phase: "download", loadedBytes: msg.loadedBytes, totalBytes: msg.totalBytes });
+        else if (msg.type === "loaded") { emit({ phase: "loaded", seconds: msg.seconds }); if (loadSettle) loadSettle.resolve(); loadSettle = null; }
+        else if (msg.type === "token") emit({ phase: "generating", tokens: msg.count });
+        else if (msg.type === "result") { const p = pending.get(msg.id); pending.delete(msg.id); if (p) p.resolve(msg); }
+        else if (msg.type === "error") reset(/device|lost|mapAsync/i.test(msg.message)
+          ? "the in-browser model stopped because the graphics chip ran out of memory or time (" + msg.message.slice(0, 160) + ")"
+          : msg.message);
+      };
+      worker.onerror = (e) => reset("the in-browser model worker failed: " + (e.message || "unknown error"));
+      return worker;
+    }
+
+    async function supported() {
+      if (!gpuCheck) {
+        gpuCheck = (async () => {
+          try { return !!(navigator.gpu && await navigator.gpu.requestAdapter()); } catch (_) { return false; }
+        })();
+      }
+      return gpuCheck;
+    }
+
+    /** True when this model's weights are already in the browser cache (no download needed). */
+    async function isCached(model) {
+      const m = LOCAL_MODELS[model];
+      if (!m || !window.caches) return false;
+      try {
+        const cache = await caches.open("transformers-cache");
+        const keys = await cache.keys();
+        return keys.some((r) => r.url.includes(m.repo) && r.url.includes(`model_${m.dtype}.onnx_data`));
+      } catch (_) { return false; }
+    }
+
+    function load(model) {
+      const m = LOCAL_MODELS[model];
+      if (!m) return Promise.reject(new Error("unknown in-browser model " + model));
+      if (loadedModel === model && loadPromise) return loadPromise;
+      if (loadedModel && loadedModel !== model) reset("switching models");
+      loadedModel = model;
+      loadPromise = new Promise((resolve, reject) => { loadSettle = { resolve, reject }; });
+      loadPromise.catch(() => {});
+      supported().then((ok) => {
+        if (!ok) { reset("WebGPU isn't available in this browser. Try a recent Chrome or Edge"); return; }
+        emit({ phase: "download", loadedBytes: 0, totalBytes: m.sizeMB * 1e6 });
+        getWorker().postMessage({ type: "load", repo: m.repo, dtype: m.dtype });
+      });
+      return loadPromise;
+    }
+
+    async function generate(model, messages, tools) {
+      await load(model);
+      const id = ++seq;
+      const result = new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+      emit({ phase: "generating", tokens: 0 });
+      getWorker().postMessage({ type: "generate", id, messages, tools, maxNewTokens: 512 });
+      return result;
+    }
+
+    return {
+      MODELS: LOCAL_MODELS,
+      supported, isCached, load, generate,
+      isLoaded: (model) => loadedModel === model && !!loadPromise && !loadSettle,
+      /** fn({ phase: "download"|"loaded"|"generating", loadedBytes?, totalBytes?, tokens?, seconds? }); returns an unsubscribe function. */
+      onStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+    };
+  })();
+
+  async function callLocal({ model, system, contents, tools }) {
+    if (!model || !LOCAL_MODELS[model]) throw new Error("choose an in-browser model on the course home page or in Settings");
+    const body = buildRequest("local", model, { system, contents, tools: tools || [] });
+    const exchange = { provider: PROVIDERS.local.label, endpoint: `in this browser (WebGPU) · ${LOCAL_MODELS[model].repo}`, request: body };
+    try {
+      const data = await local.generate(model, body.messages, body.tools);
+      exchange.response = { text: data.text, prompt_tokens: data.promptTokens, new_tokens: data.newTokens, seconds: Number(data.seconds.toFixed(1)) };
+      return { content: normalizeResponse("local", data), exchange };
+    } catch (err) {
+      err.exchange = exchange;
+      throw err;
+    }
   }
 
   /* ------------------------------------------------------------ model lists */
@@ -472,6 +712,9 @@
    *   free: true when the provider lists the model at no cost (OpenRouter).
    */
   async function listModels(p, key, force) {
+    if (needsNoKey(p)) {
+      return { models: Object.entries(LOCAL_MODELS).map(([id, m]) => ({ id, name: m.name, free: true })), fetchedAt: Date.now(), cached: false };
+    }
     if (!key && p !== "openrouter") throw new Error("add an API key first");
     let cacheKey = null;
     try {
@@ -525,6 +768,6 @@
   window.CourseProviders = {
     PROVIDERS, IDS,
     getActiveProvider, getActiveConfig, loadProfile, saveProfile, forgetKey,
-    callModel, testConnection, listModels, buildRequest, newCallId
+    callModel, testConnection, listModels, buildRequest, newCallId, needsNoKey, local
   };
 })();

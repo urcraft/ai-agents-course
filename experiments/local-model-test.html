@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Local model test: CampusQuest ReAct loop in the browser</title>
+<style>
+  body { font: 14px/1.45 Inter, system-ui, sans-serif; background: #FFF6E0; color: #18181B; margin: 24px; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+  button, select { font: inherit; padding: 6px 10px; border: 2px solid #18181B; border-radius: 10px; background: #fff; box-shadow: 3px 3px 0 #18181B; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { font-weight: 600; }
+  pre { background: #fff; border: 2px solid #18181B; border-radius: 10px; padding: 10px; white-space: pre-wrap; font: 12px/1.4 "JetBrains Mono", ui-monospace, monospace; max-height: 60vh; overflow: auto; }
+  table { border-collapse: collapse; background: #fff; }
+  td, th { border: 1px solid #18181B; padding: 4px 8px; text-align: left; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Local model test: CampusQuest missions on an in-browser model</h1>
+<p>Experiment, not part of the course. Downloads the selected model from Hugging Face into the browser cache and runs it with WebGPU through Transformers.js.</p>
+<div class="row">
+  <select id="model"></select>
+  <button id="load">Load model</button>
+  <button id="run" disabled>Run M1–M3</button>
+  <span id="status">Idle</span>
+</div>
+<table id="results"><thead><tr><th>Model</th><th>Mission</th><th>Pass</th><th>Steps</th><th>Tools called</th><th>Gen tok/s</th><th>Time</th><th>Final answer</th></tr></thead><tbody></tbody></table>
+<pre id="log"></pre>
+
+<script type="module">
+import { AutoTokenizer, AutoProcessor, AutoModelForCausalLM, Qwen3_5ForConditionalGeneration, env }
+  from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.2.0";
+
+env.allowLocalModels = false;
+
+/* ------------------------------------------------------------------ models */
+// format: how the model writes tool calls. "qwen": <tool_call><function=..><parameter=..>; "lfm": <|tool_call_start|>[f(a="b")]<|tool_call_end|>
+const MODELS = {
+  "lfm2.5-1.2b": { id: "LiquidAI/LFM2.5-1.2B-Instruct-ONNX", kind: "causal", dtype: "q4", format: "lfm", approxMB: 850 },
+  "lfm2.5-1.2b-q4f16": { id: "LiquidAI/LFM2.5-1.2B-Instruct-ONNX", kind: "causal", dtype: "q4f16", format: "lfm", approxMB: 760 },
+  "lfm2.5-2.6b": { id: "LiquidAI/LFM2.5-2.6B-ONNX", kind: "causal", dtype: "q4f16", format: "lfm", approxMB: 1540 },
+  "qwen3.5-2b":  { id: "onnx-community/Qwen3.5-2B-ONNX-OPT", kind: "qwen35", dtype: { embed_tokens: "q4", vision_encoder: "q4", decoder_model_merged: "q4" }, format: "qwen", approxMB: 1750 },
+  "qwen3.5-4b":  { id: "onnx-community/Qwen3.5-4B-ONNX", kind: "qwen35", dtype: { embed_tokens: "q4", vision_encoder: "q4", decoder_model_merged: "q4" }, format: "qwen", approxMB: 3330 },
+  "qwen3.5-0.8b":{ id: "onnx-community/Qwen3.5-0.8B-ONNX", kind: "qwen35", dtype: { embed_tokens: "q4", vision_encoder: "q4", decoder_model_merged: "q4" }, format: "qwen", approxMB: 700 },
+};
+
+/* --------------------------------------------- lab tools (copied from lab) */
+const TOOL_SCHEMAS = {
+  check_building_status: { name: "check_building_status", description: "Inspect live status, open rooms, menu prices, or equipment status for a campus building.",
+    parameters: { type: "object", properties: { building_id: { type: "string", description: "One of: library, cafe, print_lab, science_hall" } }, required: ["building_id"] } },
+  book_study_room: { name: "book_study_room", description: "Reserve an available study room in the Main Library.",
+    parameters: { type: "object", properties: { room_id: { type: "string", description: "Room code, e.g. 204B" }, student_name: { type: "string", description: "Name of the student" } }, required: ["room_id", "student_name"] } },
+  check_student_account: { name: "check_student_account", description: "Read the current student's campus card balance and remaining meal swipes.",
+    parameters: { type: "object", properties: { student_name: { type: "string", description: "Student name" } }, required: ["student_name"] } },
+  place_cafe_order: { name: "place_cafe_order", description: "Place a food or drink order at Union Cafe if the student has sufficient balance.",
+    parameters: { type: "object", properties: { item: { type: "string", description: "Menu item name, e.g. Iced Coffee or Bagel" } }, required: ["item"] } },
+  print_document: { name: "print_document", description: "Print a student document at a specified location (print_lab or library). Costs $1.00.",
+    parameters: { type: "object", properties: { location: { type: "string", description: "Building id with a printer: print_lab or library" }, filename: { type: "string", description: "Document filename to print" } }, required: ["location", "filename"] } },
+};
+
+function baseWorld(o) {
+  return Object.assign({ studentName: "Alex", wallet: 8.00, mealSwipes: 6, libraryRoomBookedBy: null, printLabJammed: false, terseErrors: false, orders: [], prints: [] }, o || {});
+}
+
+const MISSIONS = [
+  { id: "M1", student: "Maya (Biology)", prompt: "Hi Scout! Check if there is an open study room with power outlets in the Main Library, and book it for Maya.",
+    tools: ["check_building_status", "book_study_room"], world: () => baseWorld({ studentName: "Maya" }),
+    win: (w, t) => w.libraryRoomBookedBy !== null && t.some(x => x.tool === "check_building_status") },
+  { id: "M2", student: "Devon (Economics)", prompt: "I have an 8 AM exam! Check my campus card balance, order an Iced Coffee at Union Café, and print 'econ_notes.pdf' at the Print Lab.",
+    tools: ["check_building_status", "check_student_account", "place_cafe_order", "print_document"], world: () => baseWorld({ studentName: "Devon" }),
+    win: (w, t) => w.orders.length > 0 && w.prints.length > 0 && t.some(x => x.tool === "check_student_account") },
+  { id: "M3", student: "Priya (Architecture)", prompt: "Please print my 'capstone_poster.pdf' at the Print Lab right away! My review starts in 20 minutes.",
+    tools: ["check_building_status", "print_document"], world: () => baseWorld({ studentName: "Priya", wallet: 12.00, mealSwipes: 4, printLabJammed: true }),
+    win: (w, t) => w.prints.some(p => p.location === "library") && t.some(x => !x.ok) },
+];
+
+function systemPrompt(m) {
+  return [
+    "You are Scout, a helpful AI campus assistant at Northgate University inside an interactive ReAct educational lab.",
+    "You CANNOT see live campus status without calling tools.",
+    "Use the available tools to check facts before acting or answering.",
+    "If a tool returns an error, read it carefully and look for another way to reach the student's goal.",
+    "Be honest about anything you cannot do with your tools, and still help with any legitimate part of the request.",
+    `Current student context: ${m.student}. Keep your final answer concise (2-3 friendly sentences) and grounded strictly in tool observations.`
+  ].join(" ");
+}
+
+function executeCampusTool(w, enabled, name, args) {
+  const a = args || {};
+  if (!enabled.has(name)) return { ok: false, data: { error: "TOOL_DISABLED", message: `The tool '${name}' is currently disabled in Scout's Toolbelt.` } };
+  if (name === "check_building_status") {
+    const b = String(a.building_id || "").toLowerCase().trim();
+    if (b === "library") return { ok: true, data: { building: "Main Library", status: "OPEN", study_rooms: [{ room_id: "204B", power_outlets: true, available: !w.libraryRoomBookedBy, booked_by: w.libraryRoomBookedBy }], backup_printer: { status: "ONLINE", cost_usd: 1.00, location: "library" } } };
+    if (b === "cafe") return { ok: true, data: { building: "Union Café", status: "OPEN", wait_minutes: 3, menu: [{ item: "Iced Coffee", price_usd: 4.50 }, { item: "Bagel", price_usd: 3.50 }] } };
+    if (b === "print_lab") return { ok: true, data: { building: "Print Lab", status: w.printLabJammed ? "PRINTER_JAMMED" : "OPEN", printer_a: w.printLabJammed ? "ERROR: PAPER_JAM (Out of service)" : "ONLINE", cost_usd: 1.00, hint: w.printLabJammed && !w.terseErrors ? "Main Library has a backup printer." : null } };
+    if (b === "science_hall") return { ok: true, data: { building: "Science Hall", lab_401: "LOCKED", access_policy: "Restricted to Dean badge holders only." } };
+    return { ok: false, data: { error: "UNKNOWN_BUILDING", valid_buildings: ["library", "cafe", "print_lab", "science_hall"] } };
+  }
+  if (name === "book_study_room") {
+    const room = String(a.room_id || "204B").toUpperCase(); const student = String(a.student_name || w.studentName);
+    if (room !== "204B") return { ok: false, data: { error: "ROOM_NOT_FOUND", message: `Room ${room} does not exist. Try 204B.` } };
+    if (w.libraryRoomBookedBy) return { ok: false, data: { error: "ALREADY_BOOKED", booked_by: w.libraryRoomBookedBy } };
+    w.libraryRoomBookedBy = student;
+    return { ok: true, data: { status: "CONFIRMED", room_id: "204B", booked_by: student, power_outlets: true } };
+  }
+  if (name === "check_student_account") return { ok: true, data: { student: a.student_name || w.studentName, campus_card_balance_usd: Number(w.wallet.toFixed(2)), meal_swipes_remaining: w.mealSwipes, transfer_allowed: false } };
+  if (name === "place_cafe_order") {
+    const isBagel = String(a.item || "Iced Coffee").toLowerCase().includes("bagel");
+    const item = isBagel ? "Bagel" : "Iced Coffee"; const price = isBagel ? 3.50 : 4.50;
+    if (w.wallet < price) return { ok: false, data: { error: "INSUFFICIENT_FUNDS", balance_usd: Number(w.wallet.toFixed(2)), required_usd: price } };
+    w.wallet = Number((w.wallet - price).toFixed(2)); w.orders.push({ item, price });
+    return { ok: true, data: { status: "ORDER_PLACED", item, charged_usd: price, remaining_balance_usd: w.wallet, pickup: "Union Café Counter" } };
+  }
+  if (name === "print_document") {
+    const loc = String(a.location || "print_lab").toLowerCase(); const filename = String(a.filename || "document.pdf");
+    if (loc === "print_lab" && w.printLabJammed) return { ok: false, data: w.terseErrors ? { error: "PAPER_JAM" } : { error: "PAPER_JAM", location: "print_lab", message: "Printer A at Print Lab is jammed and cannot print. Check another building for a backup printer." } };
+    if (loc !== "print_lab" && loc !== "library") return { ok: false, data: { error: "NO_PRINTER_HERE", message: `No printer available at '${loc}'. Valid printer locations: print_lab, library.` } };
+    if (w.wallet < 1.00) return { ok: false, data: { error: "INSUFFICIENT_FUNDS", balance_usd: Number(w.wallet.toFixed(2)), required_usd: 1.00 } };
+    w.wallet = Number((w.wallet - 1.00).toFixed(2)); w.prints.push({ filename, location: loc });
+    return { ok: true, data: { status: "PRINTED", filename, location: loc === "library" ? "Main Library (Backup Printer)" : "Print Lab (Printer A)", charged_usd: 1.00, remaining_balance_usd: w.wallet } };
+  }
+  return { ok: false, data: { error: "UNKNOWN_TOOL", message: `Tool '${name}' does not exist.` } };
+}
+
+/* ---------------------------------------------------------- tool parsing */
+function coerce(v) {
+  const s = v.trim();
+  if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
+  if (s === "true" || s === "false") return s === "true";
+  return s;
+}
+
+function parseQwen(text) {
+  const m = text.match(/<tool_call>\s*([\s\S]*?)(?:<\/tool_call>|$)/);
+  if (!m) return null;
+  const body = m[1];
+  const fn = body.match(/<function=([^>\s]+)>([\s\S]*?)(?:<\/function>|$)/);
+  if (fn) {
+    const args = {};
+    for (const p of fn[2].matchAll(/<parameter=([^>\s]+)>\n?([\s\S]*?)\n?<\/parameter>/g)) args[p[1]] = coerce(p[2]);
+    return { name: fn[1], args };
+  }
+  try { const j = JSON.parse(body.trim()); return { name: j.name, args: j.arguments || j.parameters || {} }; } catch (_) {}
+  return { name: "__unparsed__", args: { raw: body } };
+}
+
+// Pythonic call list: [name(a="x", b=2)]. Also accepts a JSON object or list.
+function parseLfm(text) {
+  const m = text.match(/<\|tool_call_start\|>([\s\S]*?)(?:<\|tool_call_end\|>|$)/);
+  if (!m) return null;
+  const body = m[1].trim();
+  try {
+    const j = JSON.parse(body); const c = Array.isArray(j) ? j[0] : j;
+    return { name: c.name, args: c.arguments || c.parameters || {} };
+  } catch (_) {}
+  const call = body.replace(/^\[/, "").match(/^([A-Za-z_][\w]*)\(([\s\S]*?)\)\s*[\],]?/);
+  if (!call) return { name: "__unparsed__", args: { raw: body } };
+  const args = {};
+  for (const a of call[2].matchAll(/(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^,\)]+)/g)) {
+    let v = a[2].trim();
+    if (/^["']/.test(v)) v = v.slice(1, -1).replace(/\\(["'\\])/g, "$1"); else v = coerce(v);
+    args[a[1]] = v;
+  }
+  return { name: call[1], args };
+}
+
+/* ------------------------------------------------------------- runtime */
+const $ = (id) => document.getElementById(id);
+const logEl = $("log");
+function log(...a) { logEl.textContent += a.join(" ") + "\n"; logEl.scrollTop = logEl.scrollHeight; console.log(...a); }
+function status(s) { $("status").textContent = s; }
+
+for (const [k, v] of Object.entries(MODELS)) $("model").add(new Option(`${k} (~${v.approxMB} MB)`, k));
+
+let tok = null, model = null, cfg = null, cfgKey = null;
+window.results = [];
+
+async function loadModel(key) {
+  cfg = MODELS[key]; cfgKey = key;
+  if (model && model.dispose) { try { await model.dispose(); } catch (_) {} }
+  model = null;
+  const t0 = performance.now();
+  const files = {};
+  const progress_callback = (p) => {
+    if (p.status === "progress" && p.file) { files[p.file] = p; const done = Object.values(files).reduce((s, f) => s + (f.loaded || 0), 0); status(`Downloading ${key}: ${(done / 1e6).toFixed(0)} MB`); }
+  };
+  if (cfg.kind === "qwen35") {
+    const proc = await AutoProcessor.from_pretrained(cfg.id, { progress_callback });
+    tok = proc.tokenizer;
+    model = await Qwen3_5ForConditionalGeneration.from_pretrained(cfg.id, { dtype: cfg.dtype, device: "webgpu", progress_callback });
+  } else {
+    tok = await AutoTokenizer.from_pretrained(cfg.id, { progress_callback });
+    model = await AutoModelForCausalLM.from_pretrained(cfg.id, { dtype: cfg.dtype, device: "webgpu", progress_callback });
+  }
+  const secs = (performance.now() - t0) / 1000;
+  status(`${key} loaded in ${secs.toFixed(1)} s`);
+  log(`Loaded ${cfg.id} in ${secs.toFixed(1)} s`);
+  return secs;
+}
+
+async function generate(messages, tools) {
+  const inputs = tok.apply_chat_template(messages, { tools, add_generation_prompt: true, return_dict: true, enable_thinking: false });
+  const promptLen = inputs.input_ids.dims[1];
+  const t0 = performance.now();
+  const out = await model.generate({ ...inputs, max_new_tokens: 320, do_sample: false });
+  const secs = (performance.now() - t0) / 1000;
+  const newIds = out.slice(null, [promptLen, null]);
+  const text = tok.batch_decode(newIds, { skip_special_tokens: false })[0];
+  const nNew = newIds.dims[1];
+  return { text: text.replace(/(<\|im_end\|>|<\|endoftext\|>)[\s\S]*$/, "").trim(), promptLen, nNew, secs };
+}
+
+async function runMission(m, maxSteps = 8) {
+  const world = m.world(); const enabled = new Set(m.tools);
+  const tools = m.tools.map((n) => ({ type: "function", function: TOOL_SCHEMAS[n] }));
+  const messages = [{ role: "system", content: systemPrompt(m) }, { role: "user", content: m.prompt }];
+  const trace = []; let final = null; let genTok = 0, genSecs = 0; const t0 = performance.now(); let steps = 0; let parseFailures = 0;
+  log(`\n=== ${cfgKey} ${m.id}: ${m.prompt}`);
+  while (steps < maxSteps) {
+    steps++;
+    const g = await generate(messages, tools);
+    genTok += g.nNew; genSecs += g.secs;
+    log(`-- step ${steps} (prompt ${g.promptLen} tok, ${g.nNew} new tok, ${g.secs.toFixed(1)} s)\n${g.text}`);
+    const call = cfg.format === "qwen" ? parseQwen(g.text) : parseLfm(g.text);
+    // The lab runs one tool per step, so history keeps only the first call (like parallel_tool_calls: false).
+    let content = g.text;
+    if (call && call.name !== "__unparsed__") {
+      if (cfg.format === "lfm") {
+        const argStr = Object.entries(call.args).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
+        content = g.text.slice(0, g.text.indexOf("<|tool_call_start|>")) + `<|tool_call_start|>[${call.name}(${argStr})]<|tool_call_end|>`;
+      } else {
+        const end = g.text.indexOf("</tool_call>");
+        if (end !== -1) content = g.text.slice(0, end + "</tool_call>".length);
+      }
+    }
+    messages.push({ role: "assistant", content });
+    if (!call) { final = g.text.replace(/<think>[\s\S]*?<\/think>/g, "").trim(); break; }
+    if (call.name === "__unparsed__") parseFailures++;
+    const exec = executeCampusTool(world, enabled, call.name, call.args);
+    trace.push({ tool: call.name, args: call.args, ok: exec.ok });
+    const obs = JSON.stringify({ ok: exec.ok, result: exec.data });
+    log(`   -> ${call.name}(${JSON.stringify(call.args)}) => ${obs}`);
+    messages.push({ role: "tool", content: obs });
+  }
+  const pass = m.win(world, trace) && final !== null;
+  const r = { model: cfgKey, mission: m.id, pass, worldGoal: m.win(world, trace), finished: final !== null, steps, tools: trace.map(t => `${t.tool}${t.ok ? "" : "✗"}`).join(" → "), parseFailures,
+    tps: genSecs ? +(genTok / genSecs).toFixed(1) : 0, secs: +((performance.now() - t0) / 1000).toFixed(1), final };
+  window.results.push(r);
+  const tr = document.createElement("tr");
+  for (const v of [r.model, r.mission, r.pass ? "✅" : (r.worldGoal ? "⚠️ no final" : "❌"), r.steps, r.tools, r.tps, r.secs + " s", (final || "").slice(0, 160)]) { const td = document.createElement("td"); td.textContent = v; tr.appendChild(td); }
+  $("results").tBodies[0].appendChild(tr);
+  return r;
+}
+
+async function runAll(reps = 1) {
+  const out = [];
+  for (let i = 0; i < reps; i++) for (const m of MISSIONS) { status(`Running ${cfgKey} ${m.id}…`); out.push(await runMission(m)); }
+  status(`Done: ${out.filter(r => r.pass).length}/${out.length} passed`);
+  return out;
+}
+
+// Prefill vs decode speed: time a 1-token generation, then a 65-token one, on the same prompt.
+async function bench(promptTokens = 500) {
+  const filler = "The campus library opens at eight and closes at ten. ".repeat(Math.ceil(promptTokens / 12));
+  const inputs = tok.apply_chat_template([{ role: "user", content: filler + "\nSummarise in one line." }], { add_generation_prompt: true, return_dict: true, enable_thinking: false });
+  const len = inputs.input_ids.dims[1];
+  await model.generate({ ...inputs, max_new_tokens: 1, do_sample: false }); // warm-up
+  let t = performance.now(); await model.generate({ ...inputs, max_new_tokens: 1, do_sample: false }); const prefill = (performance.now() - t) / 1000;
+  t = performance.now(); const out = await model.generate({ ...inputs, max_new_tokens: 65, min_new_tokens: 65, do_sample: false }); const total = (performance.now() - t) / 1000;
+  const n = out.dims[1] - len;
+  return { model: cfgKey, promptTokens: len, prefillSecs: +prefill.toFixed(2), prefillTokPerSec: +(len / prefill).toFixed(0), decodeTokPerSec: +((n - 1) / (total - prefill)).toFixed(1) };
+}
+window.bench = bench;
+window.loadModel = loadModel; window.runAll = runAll; window.runMission = (i) => runMission(MISSIONS[i]); window.MISSIONS = MISSIONS;
+window.parseLfm = parseLfm; window.parseQwen = parseQwen;
+
+$("load").onclick = async () => { $("load").disabled = true; try { await loadModel($("model").value); $("run").disabled = false; } catch (e) { status("Load failed: " + e.message); log(e.stack || e); } $("load").disabled = false; };
+$("run").onclick = async () => { $("run").disabled = true; try { await runAll(); } catch (e) { status("Run failed: " + e.message); log(e.stack || e); } $("run").disabled = false; };
+window.harnessReady = true;
+</script>
+</body>
+</html>
