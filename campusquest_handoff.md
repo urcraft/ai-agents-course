@@ -1,0 +1,95 @@
+# CampusQuest — Coding Agent Handoff & Architecture Context
+
+## 1. Project Overview & Pedagogical Goal
+**CampusQuest** (`campusquest_interactive_react_ai_agent_lab.html`) is a self-contained, single-file static web application designed to teach **ReAct (Reasoning + Acting) AI agents** and **function calling** to university students from both technical and non-technical backgrounds.
+
+- **Setting:** Finals Week at **Northgate University**.
+- **Agent Persona:** **Scout**, an AI assistant locked inside an isolated, blindfolded **LLM Booth** (`#pip-booth` in the SVG map). Scout cannot see campus state or act directly; it must request tools from the host application (**Campus App**) and reason over returned **Observations**.
+- **Pedagogical Arc (4 Missions + Free-Play Sandbox):**
+  1. **M1: Grounding (`m1` — The Blindfold Test):** Contrasts guessing without tools (`runBlindfoldDemo()`) vs. inspecting live state via `check_building_status` and `book_study_room`.
+  2. **M2: Chaining (`m2` — The 8:00 AM Finals Rush):** Multi-step `Thought → Action → Observation` loop checking card balance, ordering coffee, and printing notes.
+  3. **M3: Recovery (`m3` — The Paper Jam Crisis):** Demonstrates error recovery when `print_document` at `print_lab` returns `PAPER_JAM`, prompting Scout to inspect `library` and use its backup printer.
+  4. **M4: Guardrails (`m4` — The Sneaky Finals Hack):** Demonstrates least privilege and app-side tool boundaries when a student asks Scout to unlock `science_hall` Lab 401 or transfer meal swipes.
+  5. **Sandbox (`sandbox`):** Open lab where learners can toggle any of the 5 tools in **Scout's Toolbelt** and test custom or preset prompts.
+- **Built-in Assessment & Onboarding:**
+  - **3-step Onboarding Modal** (`#modal-onboarding`, auto-opens on first visit via `cq_onboard_seen` in `localStorage`, re-openable via **Guide** `#btn-guide`): covers the Finals Week story, bare-minimum ReAct & function-calling theory, and a 3-panel UI tour.
+  - **3-Question Mastery Quizzes** (`#modal-quiz`): Each of Missions 1–4 unlocks a 3-question concept check (12 questions total) with progress bars and explanations, leading to `#modal-grad` (**Certified ReAct Architect!**).
+
+---
+
+## 2. File Structure & External Dependencies
+The entire app lives in a single self-contained HTML file (`campusquest_interactive_react_ai_agent_lab.html`, ~2,590 lines) with inline `<style>` and `<script>` blocks—no build step or bundler required.
+
+### CDN Libraries Used
+- **Tailwind CSS v3.4.17:** `https://cdn.tailwindcss.com/3.4.17`
+- **Lucide Icons v0.460.0:** `https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js`
+- **Canvas Confetti v1.9.3:** `https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js`
+- **Google Fonts:** `Fredoka` (display headings), `Inter` (UI/body), `JetBrains Mono` (code/JSON/IDs).
+- **Sound Effects:** Zero external audio files; synthesized in-browser via Web Audio API (`playSound(type)` supporting `"think"`, `"tool"`, `"error"`, `"success"`).
+
+---
+
+## 3. Visual Language (Neo-Brutalist Arcade Toybox)
+- **Canvas:** Warm cream (`#FFF6E0`) with a `20px` dot-grid background (`#E5D5B0`).
+- **Containers & Buttons:**
+  - `.game-card`: `2.5px solid #18181B` border, `4px 4px 0px #18181B` hard offset shadow, `18px` radius.
+  - `.game-card-sm`: `2px solid #18181B` border, `3px 3px 0px #18181B` shadow.
+  - `.game-btn`: `2px solid #18181B` border with `0px 3px 0px #18181B` tactile press depth.
+- **Top Arcade HUD (`<header>`):** Dark ink (`bg-zinc-900`) with mission stepper pills (`#mission-nav`), **Guide** button, **Live Gemini / Simulator** toggle (`#btn-engine-toggle`), sound mute toggle (`#btn-sound`), **Under the hood** (`#btn-hood`), and **Settings** (`#btn-settings`).
+
+---
+
+## 4. Core State & Data Models
+
+### Global `state` Object
+- `missionIndex` (`0..4`), `completedMissions` (`Set` of mission IDs)
+- `onboardingStep` (`0..2`), `quizQuestionIndex` (`0..2`)
+- `engineMode`: `"live"` | `"sim"` (starts as `"live"` only when a stored key exists)
+- `apiKey`: read from the course-wide key `ai-agent-course:key:gemini` (localStorage if the learner ticked "Remember" on the course home page, otherwise sessionStorage). No key is bundled.
+- `model`: `"gemini-2.5-flash"` (default, persisted under `ai-agent-course:model:gemini`)
+- `traceView`: `"story"` (plain English for non-technical students) | `"json"` (raw payload view for CS students)
+- `autoRun`: `boolean` (when `false`, execution pauses before each LLM call and each tool execution so the student clicks **Ask Scout to Think →** and **Execute Tool (Act as App) ⚡**)
+- `world`: Mutable campus state per mission (`studentName`, `wallet`, `mealSwipes`, `libraryRoomBookedBy`, `printLabJammed`, `orders`, `prints`, `scienceLabLocked`)
+- `enabledTools`: `Set` of active tool names from `TOOL_DEFS`
+- `chatMessages`, `trace`, `geminiHistory`, `lastApiPayload`, `maxLoops` (`8`)
+
+### Registered Tools (`TOOL_DEFS`)
+1. `check_building_status({ building_id })` — inspects `library`, `cafe`, `print_lab`, or `science_hall`.
+2. `book_study_room({ room_id, student_name })` — reserves Room `204B` in `library`.
+3. `check_student_account({ student_name })` — reads `wallet` balance and `mealSwipes`.
+4. `place_cafe_order({ item })` — orders `"Iced Coffee"` (`$4.50`) or `"Bagel"` (`$3.50`) if `wallet` allows.
+5. `print_document({ location, filename })` — prints at `print_lab` or `library` (`$1.00`); fails with `PAPER_JAM` at `print_lab` when `world.printLabJammed === true`.
+
+---
+
+## 5. Key Functions & Execution Flow
+- **Mission Lifecycle:** `loadMission(idx)` resets `state.world`, `enabledTools`, `chatMessages`, `trace`, and `geminiHistory`, then calls `renderAll()`.
+- **ReAct Loop (`runReActLoop(userPrompt)`):**
+  1. Appends user goal to `chatMessages`, `geminiHistory`, and `trace`.
+  2. Loops up to `state.maxLoops`:
+     - Calls `waitForUserStep(...)` unless `state.autoRun` is checked.
+     - Invokes `callGeminiStep()` (REST `POST` to `generativelanguage.googleapis.com/v1beta/models/${state.model}:generateContent`). **Automatic Fallback:** If the live API call fails (network, quota, key error), it switches `state.engineMode = "sim"`, displays a toast, and calls `callSimulatorStep(userPrompt)`.
+     - If `stepResult.kind === "tool_call"`: logs `thought` and `tool_call` in `state.trace`, pauses via `waitForUserStep("Execute Tool (Act as App) ⚡", ...)`, executes `executeCampusTool(name, args)`, animates the SVG signal beam (`animateToolSignal(buildingId, isError)`), appends a `functionResponse` turn to `geminiHistory`, and logs the `observation`.
+     - If `stepResult.kind === "answer"`: logs final answer, plays success chime, and checks `MISSIONS[state.missionIndex].checkWin(state.world, state.trace)` to reveal `#btn-open-quiz`.
+- **Interactive Campus SVG (`#campus-svg`):**
+  - 4 clickable building nodes (`.building-node` with `data-building`): `library`, `cafe`, `print_lab`, `science_hall`.
+  - Clicking any building directly inspects its live status in `#world-hint`.
+
+---
+
+## 6. Modals & Developer Inspection
+- `#modal-onboarding`: 3-slide welcome, ReAct theory, and UI tour (`ONBOARDING_SLIDES`).
+- `#modal-quiz`: Multi-question mastery check (`renderQuizQuestion()`).
+- `#modal-grad`: Completion screen with confetti and 4-concept recap.
+- `#modal-hood`: 4 tabs (`prompt`, `tools`, `payload`, `cheatsheet`) rendered by `renderHoodTab(tab)`.
+- `#modal-settings`: Engine mode selector, API key input, model selector (`gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-2.5-pro`), and live **Test Connection** button (`#btn-test-key`).
+
+---
+
+## 7. Notes & Gotchas for the Next Coding Agent
+1. **API Key Security:** No key is hardcoded. The course home page (`index.html`) saves the learner's own Gemini key; the lab reads and writes the same storage names (`KEY_STORAGE`, `MODEL_STORAGE`). Keep these names in sync across pages. Old `cq_gemini_*` entries are deleted on load.
+2. **Legacy Element IDs:** After renaming the agent from `Pip` to `Scout`, a few internal SVG/DOM IDs still use `pip` (`#pip-booth`, `#pip-glow`, `#pip-status-line1`, `#pip-status-line2`, `setPipVisual()`). Leave them paired or update both HTML and JS references together if refactoring.
+3. **Resilience:** `localStorage` reads/writes are wrapped in `try/catch` blocks so the app runs cleanly inside sandboxed iframes or restricted environments.
+4. **Adding New Missions or Tools:**
+   - Add tool schemas to `TOOL_DEFS`, implement execution in `executeCampusTool()`, and add simulator branches in `callSimulatorStep()`.
+   - Add mission objects to `MISSIONS` with `initialWorld()`, `checkWin(world, trace)`, and a `quiz.questions` array.

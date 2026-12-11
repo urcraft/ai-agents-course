@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Agent Course</title>
+  <meta name="description" content="Hands-on, in-browser labs for learning how AI agents reason, call tools and recover from errors." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ink: #18181B;
+      --cream: #FFF6E0;
+      --dot: #E5D5B0;
+      --lime: #A3E635;
+      --amber: #FCD34D;
+      --violet: #A78BFA;
+      --rose: #FB7185;
+      --muted: #52525B;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Inter", system-ui, sans-serif;
+      color: var(--ink);
+      background-color: var(--cream);
+      background-image: radial-gradient(var(--dot) 1.5px, transparent 1.5px);
+      background-size: 20px 20px;
+      line-height: 1.55;
+    }
+    h1, h2, h3 { font-family: "Fredoka", "Inter", sans-serif; line-height: 1.15; margin: 0; }
+    a { color: inherit; }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+
+    /* Header */
+    header { background: var(--ink); color: #fff; border-bottom: 3px solid #000; }
+    header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; padding-bottom: 12px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-family: "Fredoka", sans-serif; font-weight: 700; font-size: 1.2rem; }
+    .logo { width: 38px; height: 38px; border-radius: 12px; background: var(--lime); color: var(--ink); border: 2px solid #000; box-shadow: 2px 2px 0 #000; display: grid; place-items: center; transform: rotate(-4deg); font-size: 1.2rem; }
+
+    /* Buttons, cards */
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      font: 800 0.85rem "Inter", sans-serif; text-decoration: none; cursor: pointer;
+      color: var(--ink); background: #fff;
+      border: 2px solid var(--ink); border-radius: 12px; box-shadow: 0 3px 0 var(--ink);
+      padding: 8px 14px; transition: transform .08s, box-shadow .08s;
+    }
+    .btn:hover { transform: translateY(-1px); box-shadow: 0 4px 0 var(--ink); }
+    .btn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
+    .btn.lime { background: var(--lime); }
+    .btn.amber { background: var(--amber); }
+    .btn.ghost { background: transparent; }
+    .btn:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--violet); outline-offset: 2px; }
+    .card { background: #fff; border: 2.5px solid var(--ink); border-radius: 18px; box-shadow: 4px 4px 0 var(--ink); }
+
+    .key-pill { display: inline-flex; align-items: center; gap: 8px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--ink); background: var(--rose); flex: none; }
+    .dot.ok { background: var(--lime); }
+
+    /* Hero */
+    .hero { padding: 56px 0 28px; }
+    .eyebrow { display: inline-block; font: 800 0.7rem "Inter", sans-serif; letter-spacing: .12em; text-transform: uppercase; background: var(--amber); border: 1.5px solid var(--ink); border-radius: 6px; padding: 2px 8px; }
+    .hero h1 { font-size: clamp(2.2rem, 5vw, 3.4rem); margin: 14px 0 12px; }
+    .hero p { font-size: 1.08rem; max-width: 640px; color: #3F3F46; margin: 0; }
+
+    /* Key banner */
+    .banner { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 16px 20px; margin: 8px 0 36px; }
+    .banner p { margin: 0; font-size: .92rem; color: #3F3F46; }
+    .banner strong { color: var(--ink); }
+
+    /* Labs */
+    .section-title { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 16px; }
+    .section-title h2 { font-size: 1.6rem; }
+    .labs { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 22px; margin-bottom: 56px; }
+    .lab { display: flex; flex-direction: column; overflow: hidden; text-decoration: none; transition: transform .12s, box-shadow .12s; }
+    .lab:hover { transform: translate(-2px, -2px); box-shadow: 6px 6px 0 var(--ink); }
+    .lab:focus-visible { outline: 3px solid var(--violet); outline-offset: 3px; }
+    .lab-art { height: 150px; background: var(--lime); border-bottom: 2.5px solid var(--ink); position: relative; overflow: hidden; }
+    .lab-art svg { width: 100%; height: 100%; display: block; }
+    .lab-body { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
+    .lab-body h3 { font-size: 1.35rem; }
+    .lab-body p { margin: 0; font-size: .92rem; color: #3F3F46; }
+    .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+    .tag { font: 700 .72rem "Inter", sans-serif; border: 1.5px solid var(--ink); border-radius: 999px; padding: 1px 9px; background: var(--cream); }
+    .lab-foot { margin-top: auto; padding-top: 6px; display: flex; align-items: center; justify-content: space-between; font-weight: 800; font-size: .88rem; }
+    .soon { border-style: dashed; box-shadow: none; background: rgba(255,255,255,.55); align-items: center; justify-content: center; text-align: center; padding: 36px 24px; color: var(--muted); min-height: 260px; }
+    .soon h3 { font-size: 1.15rem; color: var(--ink); margin-bottom: 6px; }
+
+    footer { border-top: 2px solid var(--ink); padding: 20px 0 32px; font-size: .85rem; color: var(--muted); }
+
+    /* Settings dialog */
+    dialog { border: 2.5px solid var(--ink); border-radius: 18px; box-shadow: 6px 6px 0 var(--ink); padding: 0; width: min(480px, calc(100vw - 32px)); color: var(--ink); }
+    dialog::backdrop { background: rgba(24,24,27,.55); }
+    .dlg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 22px 12px; border-bottom: 2px solid var(--ink); background: var(--amber); }
+    .dlg-head h2 { font-size: 1.35rem; margin-top: 4px; }
+    .dlg-head .eyebrow { background: #fff; }
+    .dlg-body { padding: 16px 22px 20px; display: grid; gap: 10px; font-size: .9rem; }
+    .dlg-body p { margin: 0; }
+    label { font-weight: 800; font-size: .85rem; }
+    input[type="password"], input[type="text"], select {
+      width: 100%; font: 500 .85rem "JetBrains Mono", monospace; color: var(--ink);
+      border: 2px solid var(--ink); border-radius: 10px; padding: 8px 10px; background: #fff;
+    }
+    select { font-family: "Inter", sans-serif; }
+    .row { display: flex; gap: 8px; }
+    .row input { flex: 1; }
+    .check { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+    .note { font-size: .78rem; color: var(--muted); }
+    .msg { min-height: 1.3em; font-weight: 700; font-size: .85rem; }
+    .msg.ok { color: #3F6212; }
+    .msg.err { color: #BE123C; }
+    .dlg-actions { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1.5px dashed #D4D4D8; }
+    .x { background: #fff; border: 2px solid var(--ink); border-radius: 10px; width: 34px; height: 34px; font-size: 1.2rem; cursor: pointer; flex: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <div class="brand"><span class="logo" aria-hidden="true">🤖</span> AI Agent Course</div>
+      <button id="open-settings" class="btn ghost key-pill" type="button" style="color:#fff;border-color:#fff;box-shadow:0 3px 0 #fff">
+        <span id="key-dot" class="dot" aria-hidden="true"></span>
+        <span id="key-label">Add API key</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <span class="eyebrow">Hands-on labs</span>
+      <h1>Learn how AI agents think, act&nbsp;and&nbsp;recover.</h1>
+      <p>Interactive simulations that open up the agent loop: how a model reasons, asks the app to call tools, reads observations and decides what to do next. No installs, and everything runs in your browser.</p>
+    </section>
+
+    <section class="card banner" aria-labelledby="banner-title">
+      <p id="banner-title"><strong id="banner-strong">Optional: connect a live model.</strong> <span id="banner-text">Every lab has a built-in simulator. Add your own Gemini API key once here and the labs use the real model.</span></p>
+      <button id="open-settings-2" class="btn amber" type="button">🔑 Manage API key</button>
+    </section>
+
+    <section aria-labelledby="labs-title">
+      <div class="section-title"><h2 id="labs-title">Labs</h2></div>
+      <div class="labs">
+        <a class="card lab" href="campusquest_interactive_react_ai_agent_lab.html">
+          <div class="lab-art" aria-hidden="true">
+            <svg viewBox="0 0 320 150" preserveAspectRatio="xMidYMid slice">
+              <rect width="320" height="150" fill="#A3E635"/>
+              <g stroke="#18181B" stroke-width="2.5" stroke-linejoin="round">
+                <rect x="28" y="62" width="62" height="56" rx="6" fill="#FFF6E0"/>
+                <polygon points="24,64 59,38 94,64" fill="#FCD34D"/>
+                <rect x="112" y="78" width="46" height="40" rx="6" fill="#FB7185"/>
+                <rect x="178" y="70" width="50" height="48" rx="6" fill="#A78BFA"/>
+                <rect x="246" y="52" width="50" height="66" rx="6" fill="#FFF6E0"/>
+                <circle cx="160" cy="30" r="16" fill="#18181B"/>
+              </g>
+              <g stroke="#18181B" stroke-width="2" stroke-dasharray="4 4" fill="none">
+                <path d="M160 46 Q 110 52 59 64"/>
+                <path d="M160 46 Q 240 48 271 52"/>
+              </g>
+              <circle cx="154" cy="28" r="3" fill="#A3E635"/><circle cx="166" cy="28" r="3" fill="#A3E635"/>
+              <rect x="0" y="118" width="320" height="32" fill="#18181B"/>
+            </svg>
+          </div>
+          <div class="lab-body">
+            <div class="tags"><span class="tag">ReAct</span><span class="tag">Function calling</span><span class="tag">Guardrails</span></div>
+            <h3>CampusQuest: ReAct Agent Lab</h3>
+            <p>It's finals week at Northgate University. Guide Scout, a "blindfolded" AI assistant, through four missions: grounding, chaining tools, recovering from a paper jam and refusing a sneaky hack. Each mission ends with a short quiz.</p>
+            <div class="lab-foot"><span>4 missions + sandbox</span><span>Open lab →</span></div>
+          </div>
+        </a>
+
+        <div class="card lab soon" aria-label="More labs coming soon">
+          <div>
+            <h3>More labs coming soon</h3>
+            <p>New simulations will appear here as the course grows.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">Your API key never leaves your browser except in requests to the model provider. The labs work without one.</div>
+  </footer>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <form id="settings-form" method="dialog">
+      <div class="dlg-head">
+        <div>
+          <span class="eyebrow">Connect your model</span>
+          <h2 id="settings-title">Course API key</h2>
+        </div>
+        <button class="x" id="close-settings" type="button" aria-label="Close settings">×</button>
+      </div>
+      <div class="dlg-body">
+        <p>Use your own Google Gemini API key. Every lab in this course reads it from this browser, and requests go directly to Google using your quota.</p>
+
+        <label for="api-key">Gemini API key</label>
+        <div class="row">
+          <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your Gemini API key" />
+          <button id="toggle-key" class="btn" type="button" aria-label="Show key">Show</button>
+        </div>
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" class="note">Get a free key from Google AI Studio ↗</a>
+
+        <label class="check"><input id="remember" type="checkbox" /> Remember on this browser</label>
+        <p class="note">By default the key is kept in this tab's session storage and is cleared when you close the tab. Ticking "Remember" saves it in local storage instead. Neither is a secret vault: other pages on this GitHub Pages site can read it. Don't use a shared computer for this.</p>
+
+        <label for="model">Default model</label>
+        <select id="model">
+          <option value="gemini-2.5-flash">gemini-2.5-flash (recommended)</option>
+          <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+          <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+        </select>
+
+        <p id="settings-message" class="msg" role="status"></p>
+
+        <div class="dlg-actions">
+          <div class="row">
+            <button id="forget" class="btn" type="button">Forget key</button>
+            <button id="test" class="btn" type="button">Test key</button>
+          </div>
+          <button id="save" class="btn lime" type="submit">Save</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    // Shared with every lab page on this site. Keep these names in sync with the labs.
+    const KEY_STORAGE = "ai-agent-course:key:gemini";
+    const MODEL_STORAGE = "ai-agent-course:model:gemini";
+    const $ = (id) => document.getElementById(id);
+
+    let storageFailed = false;
+    const profile = { key: "", model: "gemini-2.5-flash", remembered: false };
+    try {
+      profile.key = localStorage.getItem(KEY_STORAGE) || sessionStorage.getItem(KEY_STORAGE) || "";
+      profile.remembered = !!localStorage.getItem(KEY_STORAGE);
+      profile.model = localStorage.getItem(MODEL_STORAGE) || profile.model;
+    } catch (_) { storageFailed = true; }
+
+    function renderStatus() {
+      const has = !!profile.key;
+      $("key-dot").classList.toggle("ok", has);
+      $("key-label").textContent = has ? (profile.remembered ? "Key saved" : "Key set for this tab") : "Add API key";
+      $("banner-strong").textContent = has ? "Live model connected." : "Optional: connect a live model.";
+      $("banner-text").textContent = has
+        ? `Labs will use ${profile.model} with your key. You can still switch to the simulator inside each lab.`
+        : "Every lab has a built-in simulator. Add your own Gemini API key once here and the labs use the real model.";
+    }
+
+    function openSettings() {
+      $("api-key").value = profile.key;
+      $("api-key").type = "password";
+      $("toggle-key").textContent = "Show";
+      $("remember").checked = profile.remembered;
+      $("model").value = profile.model;
+      $("settings-message").textContent = storageFailed ? "Browser storage is unavailable here, so the key can't be shared with the labs." : "";
+      $("settings-message").className = storageFailed ? "msg err" : "msg";
+      $("settings").showModal();
+    }
+
+    function setMessage(text, kind) {
+      $("settings-message").textContent = text;
+      $("settings-message").className = "msg" + (kind ? " " + kind : "");
+    }
+
+    $("open-settings").onclick = openSettings;
+    $("open-settings-2").onclick = openSettings;
+    $("close-settings").onclick = () => $("settings").close();
+
+    $("toggle-key").onclick = () => {
+      const show = $("api-key").type === "password";
+      $("api-key").type = show ? "text" : "password";
+      $("toggle-key").textContent = show ? "Hide" : "Show";
+      $("toggle-key").setAttribute("aria-label", show ? "Hide key" : "Show key");
+    };
+
+    $("settings-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const key = $("api-key").value.trim();
+      const remembered = $("remember").checked;
+      const model = $("model").value;
+      try {
+        localStorage.removeItem(KEY_STORAGE);
+        sessionStorage.removeItem(KEY_STORAGE);
+        if (key) (remembered ? localStorage : sessionStorage).setItem(KEY_STORAGE, key);
+        localStorage.setItem(MODEL_STORAGE, model);
+        storageFailed = false;
+      } catch (_) { storageFailed = true; }
+      Object.assign(profile, { key, remembered: !!key && remembered, model });
+      renderStatus();
+      if (storageFailed) { setMessage("Couldn't write to browser storage. The labs won't see this key.", "err"); return; }
+      $("settings").close();
+    });
+
+    $("forget").onclick = () => {
+      try { localStorage.removeItem(KEY_STORAGE); sessionStorage.removeItem(KEY_STORAGE); } catch (_) {}
+      profile.key = ""; profile.remembered = false;
+      $("api-key").value = ""; $("remember").checked = false;
+      renderStatus();
+      setMessage("Key removed from this browser.", "ok");
+    };
+
+    $("test").onclick = async () => {
+      const key = $("api-key").value.trim();
+      const model = $("model").value;
+      if (!key) { setMessage("Paste a key first.", "err"); return; }
+      setMessage(`Testing ${model}…`);
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Reply with the single word: ready" }] }] })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+        setMessage("✓ Key works. Remember to press Save.", "ok");
+      } catch (err) {
+        setMessage(`✗ ${err.message}`, "err");
+      }
+    };
+
+    renderStatus();
+  </script>
+</body>
+</html>
