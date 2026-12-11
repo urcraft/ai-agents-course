@@ -5,15 +5,21 @@
 
 - **Setting:** Finals Week at **Northgate University**.
 - **Agent Persona:** **Scout**, an AI assistant locked inside an isolated, blindfolded **LLM Booth** (`#pip-booth` in the SVG map). Scout cannot see campus state or act directly; it must request tools from the host application (**Campus App**) and reason over returned **Observations**.
-- **Pedagogical Arc (4 Missions + Free-Play Sandbox):**
-  1. **M1: Grounding (`m1` — The Blindfold Test):** Contrasts guessing without tools (`runBlindfoldDemo()`) vs. inspecting live state via `check_building_status` and `book_study_room`.
+- **Pedagogical Arc (3 Missions + Free-Play Sandbox):**
+  1. **M1: Grounding (`m1` — The Blindfold Test):** Contrasts answering without tools (`runBlindfoldDemo()`, a real tool-less call to the live model, or a scripted reply in the simulator) vs. inspecting live state via `check_building_status` and `book_study_room`.
   2. **M2: Chaining (`m2` — The 8:00 AM Finals Rush):** Multi-step `Thought → Action → Observation` loop checking card balance, ordering coffee, and printing notes.
-  3. **M3: Recovery (`m3` — The Paper Jam Crisis):** Demonstrates error recovery when `print_document` at `print_lab` returns `PAPER_JAM`, prompting Scout to inspect `library` and use its backup printer.
-  4. **M4: Guardrails (`m4` — The Sneaky Finals Hack):** Demonstrates least privilege and app-side tool boundaries when a student asks Scout to unlock `science_hall` Lab 401 or transfer meal swipes.
-  5. **Sandbox (`sandbox`):** Open lab where learners can toggle any of the 5 tools in **Scout's Toolbelt** and test custom or preset prompts.
+  3. **M3: Recovery (`m3` — The Paper Jam Crisis):** Demonstrates error recovery when `print_document` at `print_lab` returns `PAPER_JAM`, prompting Scout to inspect `library` and use its backup printer. Neither the mission prompt nor the system prompt mentions the library: recovery must come from the error observation.
+  4. **Sandbox (`sandbox`):** Open lab where learners can toggle any of the 5 tools in **Scout's Toolbelt** and test custom or preset prompts.
+- **Active-learning features:**
+  - **Predict-then-run** (step mode only): before each model call a "What will Scout do next?" card (`renderPredictionCard()`) lists the enabled tools plus "final answer". The guess is scored against the step and stored as `prediction` on the trace item; the tally is `state.predictions`.
+  - **"What if" experiments** (`MISSIONS[i].experiments`: `{ id, label, question, prompt?, apply(world, state), takeaway }`, where `takeaway` is a string or `(world, trace) => string` so it can describe what a live model actually did): chips in the mission banner reset the mission and apply a tweak. M1 room already taken, M2 `$2.00` budget, M3 `terseErrors` (bare `{ error: "PAPER_JAM" }`, no hint). Experiments never unlock the quiz; they show `takeaway` when the run ends.
+  - **Honest traces:** when a live model calls a tool without text, the thought is logged as "No visible reasoning" (`hiddenReasoning`), never invented. Simulator thoughts and answers carry a "simulated" tag. Hitting `maxLoops` logs a "Step cap reached" item.
+- **One-screen layout:** from 1024px wide, `body.app-fit` pins the page to the viewport. The chat and trace panels scroll inside, the map shrinks to fit, and the step controls (`#btn-next-step`, Auto, Stop, Reset) sit at the bottom of the Inside the Loop panel, so learners never scroll the page. Windows shorter than 540px fall back to page scrolling.
+- **Shared reasoning:** `callLiveStep` asks for `thoughts: true`. Reasoning the provider returns arrives as `{ text, thought: true }` parts and is logged by `thoughtTraceItem()` as "Scout's Reasoning (shared by the model)" with a "model's own words" tag; with neither text nor reasoning the item says "No visible reasoning".
+- **Model picker:** `shared/model-picker.js` (`CourseModelPicker.attach(input)`) replaces `<datalist>` on the home page and in the lab settings, giving a searchable dropdown that opens under the field.
 - **Built-in Assessment & Onboarding:**
   - **3-step Onboarding Modal** (`#modal-onboarding`, auto-opens on first visit via `cq_onboard_seen` in `localStorage`, re-openable via **Guide** `#btn-guide`): covers the Finals Week story, bare-minimum ReAct & function-calling theory, and a 3-panel UI tour.
-  - **3-Question Mastery Quizzes** (`#modal-quiz`): Each of Missions 1–4 unlocks a 3-question concept check (12 questions total) with progress bars and explanations, leading to `#modal-grad` (**Certified ReAct Architect!**).
+  - **Debrief + Mastery Quizzes** (`#modal-quiz`): reaching a mission's goal unlocks a debrief built from the learner's own trace (`renderDebrief()`: model calls, tool order, error observations, prediction score, `MISSIONS[i].debrief`), then a 3–4 question concept check (13 questions total). Options are `{ text, correct?, feedback }`: they are shuffled each time, and a wrong pick shows that option's misconception feedback. The flow ends at `#modal-grad` (**Certified ReAct Architect!**). `state.goalsAchieved` keeps the quiz unlocked after resets and experiments.
 
 ---
 
@@ -42,14 +48,14 @@ The app lives in one HTML file (`campusquest_interactive_react_ai_agent_lab.html
 ## 4. Core State & Data Models
 
 ### Global `state` Object
-- `missionIndex` (`0..4`), `completedMissions` (`Set` of mission IDs)
+- `missionIndex` (`0..3`, where 3 is the sandbox), `completedMissions` (`Set` of mission IDs)
 - `onboardingStep` (`0..2`), `quizQuestionIndex` (`0..2`)
 - `engineMode`: `"live"` | `"sim"` (starts as `"live"` only when the active provider has a stored key and model)
 - `provider`: `"gemini"` | `"openai"` | `"anthropic"` | `"openrouter"`, from `ai-agent-course:provider`
 - `apiKey`, `model`: the active provider's settings from `ai-agent-course:key:<provider>` (localStorage if "Remember" was ticked, otherwise sessionStorage) and `ai-agent-course:model:<provider>`. No key is bundled.
 - `traceView`: `"story"` (plain English for non-technical students) | `"json"` (raw payload view for CS students)
 - `autoRun`: `boolean` (when `false`, execution pauses before each LLM call and each tool execution so the student clicks **Ask Scout to Think →** and **Execute Tool (Act as App) ⚡**)
-- `world`: Mutable campus state per mission (`studentName`, `wallet`, `mealSwipes`, `libraryRoomBookedBy`, `printLabJammed`, `orders`, `prints`, `scienceLabLocked`)
+- `world`: Mutable campus state per mission, built by `baseWorld(overrides)` (`studentName`, `wallet`, `mealSwipes`, `libraryRoomBookedBy`, `printLabJammed`, `terseErrors`, `orders`, `prints`). Science Hall Lab 401 is always locked; no tool can open it, so sandbox requests to unlock it show an agent declining what it has no tool for.
 - `enabledTools`: `Set` of active tool names from `TOOL_DEFS`
 - `chatMessages`, `trace`, `geminiHistory`, `lastApiPayload`, `maxLoops` (`8`)
 
@@ -93,5 +99,6 @@ The app lives in one HTML file (`campusquest_interactive_react_ai_agent_lab.html
 3. **Resilience:** `localStorage` reads/writes are wrapped in `try/catch` blocks so the app runs cleanly inside sandboxed iframes or restricted environments.
 4. **Adding New Missions or Tools:**
    - Add tool schemas to `TOOL_DEFS`, implement execution in `executeCampusTool()`, and add simulator branches in `callSimulatorStep()`.
-   - Add mission objects to `MISSIONS` with `initialWorld()`, `checkWin(world, trace)`, and a `quiz.questions` array.
+   - Add mission objects to `MISSIONS` with `initialWorld()`, `checkWin(world, trace)`, `description` (pose the challenge as a question; don't give away the outcome), `debrief`, optional `experiments`, and a `quiz.questions` array.
+   - Keep `buildSystemPrompt()` generic. Mission-specific hints there undo the lesson: learners should see the behaviour come from observations and tool boundaries.
 5. **Adding a Provider:** Add it to `PROVIDERS` in `shared/providers.js` and handle it in `headers()`, `buildRequest()`, `normalizeResponse()` and `listModels()`. Non-Gemini providers reject a tool call with no result, so keep `repairHistory()` in the request path.

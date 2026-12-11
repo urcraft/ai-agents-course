@@ -6,13 +6,15 @@
  *   ai-agent-course:provider          active provider id                (localStorage)
  *   ai-agent-course:key:<provider>    API key   (localStorage if "Remember", else sessionStorage)
  *   ai-agent-course:model:<provider>  model id                          (localStorage)
- *   ai-agent-course:models:v1:<provider>:<sha256(key)>  model list cache, 24 h (localStorage)
+ *   ai-agent-course:models:v2:<provider>:<sha256(key)>  model list cache, 24 h (localStorage)
  *
  * Conversation format: labs keep history in Gemini's "contents" shape
  *   { role: "user" | "model", parts: [{ text } | { functionCall: { id, name, args } }
  *                                     | { functionResponse: { id, name, response } }] }
  * Model turns returned by callModel() also carry `native`, the provider's own message,
  * so it can be replayed exactly (OpenAI reasoning items, Claude tool_use blocks, etc.).
+ * When a model shares its reasoning (Gemini thought summaries, OpenRouter `reasoning`),
+ * it arrives as a part { text, thought: true }; it is for display, not the answer.
  */
 (function () {
   "use strict";
@@ -36,7 +38,7 @@
       models: "https://openrouter.ai/api/v1/models",
       keyLink: "https://openrouter.ai/settings/keys",
       defaultModel: "",
-      note: "Your key is sent only to openrouter.ai. One key gives access to models from many providers; the list shows only models that support tool calling."
+      note: "Your key is sent only to openrouter.ai. One key gives access to models from many providers; the list shows only models that support tool calling. Models marked FREE cost nothing but are rate-limited. Open reasoning models (DeepSeek, Qwen, GLM, Kimi…) usually show their reasoning."
     },
     openai: {
       label: "OpenAI",
@@ -58,6 +60,14 @@
     }
   };
   const IDS = Object.keys(PROVIDERS);
+
+  // Drop model-list caches written by older versions of this file.
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(PREFIX + "models:v1:")) localStorage.removeItem(k);
+    }
+  } catch (_) {}
 
   /* ---------------------------------------------------------------- storage */
 
@@ -231,8 +241,9 @@
    * Build the provider request body.
    * @param {string} p provider id
    * @param {string} model
-   * @param {{ system: string, contents: object[], tools: object[], temperature?: number }} req
+   * @param {{ system: string, contents: object[], tools: object[], temperature?: number, thoughts?: boolean }} req
    *   tools are Gemini-style function declarations ({ name, description, parameters }).
+   *   thoughts: ask models that think internally to return a readable summary of it.
    */
   function buildRequest(p, model, req) {
     const contents = repairHistory(req.contents.map((c) => ({ ...c })));
@@ -244,7 +255,11 @@
         systemInstruction: { parts: [{ text: req.system }] },
         contents: stripForGemini(contents)
       };
-      if (typeof req.temperature === "number") body.generationConfig = { temperature: req.temperature };
+      const gen = {};
+      if (typeof req.temperature === "number") gen.temperature = req.temperature;
+      // Thought summaries exist only on thinking models (2.5 and later).
+      if (req.thoughts && /^gemini-(2\.5|[3-9])/.test(model)) gen.thinkingConfig = { includeThoughts: true };
+      if (Object.keys(gen).length) body.generationConfig = gen;
       if (tools.length) body.tools = [{ functionDeclarations: tools }];
       return body;
     }
@@ -322,8 +337,10 @@
     const body = { model, messages };
     if (schemas.length) {
       body.tools = schemas.map((t) => ({ type: "function", function: t }));
+      // Ask for one call per step. Don't add provider.require_parameters: free endpoints
+      // don't list parallel_tool_calls, so it would rule them all out (404 "No endpoints found").
+      // Where a provider ignores the flag, repairHistory() covers the extra calls.
       body.parallel_tool_calls = false;
-      body.provider = { require_parameters: true };
     }
     return body;
   }
@@ -378,12 +395,19 @@
       if (choice && choice.finish_reason === "length") throw new Error("response was cut off (length)");
       native = choice && choice.message;
       if (!native) throw new Error("empty model response");
+      if (typeof native.reasoning === "string" && native.reasoning.trim()) parts.push({ text: native.reasoning.trim(), thought: true });
       if (typeof native.content === "string" && native.content) parts.push({ text: native.content });
       for (const call of native.tool_calls || []) {
         parts.push({ functionCall: { id: call.id || newCallId(), name: call.function && call.function.name, args: parseArgs(call.function && call.function.arguments) } });
       }
-      // Replay only what the chat-completions API accepts back.
-      native = { role: "assistant", content: native.content || null, ...(native.tool_calls ? { tool_calls: native.tool_calls } : {}) };
+      // Replay only what the chat-completions API accepts back. OpenRouter asks for
+      // reasoning_details to be passed back unchanged so reasoning models keep their chain.
+      native = {
+        role: "assistant",
+        content: native.content || null,
+        ...(native.tool_calls ? { tool_calls: native.tool_calls } : {}),
+        ...(Array.isArray(native.reasoning_details) && native.reasoning_details.length ? { reasoning_details: native.reasoning_details } : {})
+      };
     }
     return { role: "model", parts, native: { provider: p, value: native } };
   }
@@ -401,11 +425,11 @@
    *   exchange: request/response for "under the hood" views (no API key in it).
    *   On failure the thrown Error carries `exchange` too.
    */
-  async function callModel({ provider, key, model, system, contents, tools, temperature }) {
+  async function callModel({ provider, key, model, system, contents, tools, temperature, thoughts }) {
     if (!isProvider(provider)) throw new Error("unknown provider " + provider);
     if (!key) throw new Error("no API key set. Add one on the course home page or in Settings");
     if (!model) throw new Error("no model selected. Choose one on the course home page or in Settings");
-    const body = buildRequest(provider, model, { system, contents, tools, temperature });
+    const body = buildRequest(provider, model, { system, contents, tools, temperature, thoughts });
     const exchange = { provider: PROVIDERS[provider].label, endpoint: endpointFor(provider, model), request: body };
     try {
       const data = await requestJSON(exchange.endpoint, {
@@ -444,13 +468,14 @@
 
   /**
    * List models that can be used for tool calling.
-   * @returns {Promise<{ models: {id, name}[], fetchedAt: number, cached: boolean }>}
+   * @returns {Promise<{ models: {id, name, free?}[], fetchedAt: number, cached: boolean }>}
+   *   free: true when the provider lists the model at no cost (OpenRouter).
    */
   async function listModels(p, key, force) {
     if (!key && p !== "openrouter") throw new Error("add an API key first");
     let cacheKey = null;
     try {
-      cacheKey = `${PREFIX}models:v1:${p}:${await sha256(key || "")}`;
+      cacheKey = `${PREFIX}models:v2:${p}:${await sha256(key || "")}`;
       const saved = JSON.parse(localStorage.getItem(cacheKey) || "null");
       if (!force && saved && Array.isArray(saved.models) && typeof saved.fetchedAt === "number" && Date.now() - saved.fetchedAt < TTL) {
         return { ...saved, cached: true };
@@ -478,7 +503,10 @@
         if (p === "openrouter" && !(m.supported_parameters || []).includes("tools")) continue;
         // OpenAI's list has no capability metadata; keep likely text models.
         if (p === "openai" && (!/^(gpt-|o[1345])/.test(id) || /audio|realtime|transcribe|tts|image|search|instruct|codex/.test(id))) continue;
-        all.push({ id, name: m.displayName || m.display_name || m.name || id });
+        const entry = { id, name: m.displayName || m.display_name || m.name || id };
+        const price = m.pricing || {};
+        if (p === "openrouter" && (/:free$/.test(id) || (Number(price.prompt) === 0 && Number(price.completion) === 0 && price.prompt !== undefined))) entry.free = true;
+        all.push(entry);
       }
       const next = p === "gemini" ? data.nextPageToken : (p === "anthropic" && data.has_more ? data.last_id : undefined);
       if (!next || seen.has(next)) break;

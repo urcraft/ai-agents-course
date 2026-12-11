@@ -162,10 +162,10 @@
             </svg>
           </div>
           <div class="lab-body">
-            <div class="tags"><span class="tag">ReAct</span><span class="tag">Function calling</span><span class="tag">Guardrails</span></div>
+            <div class="tags"><span class="tag">ReAct</span><span class="tag">Function calling</span><span class="tag">Error recovery</span></div>
             <h3>CampusQuest: ReAct Agent Lab</h3>
-            <p>It's finals week at Northgate University. Guide Scout, a "blindfolded" AI assistant, through four missions: grounding, chaining tools, recovering from a paper jam and refusing a sneaky hack. Each mission ends with a short quiz.</p>
-            <div class="lab-foot"><span>4 missions + sandbox</span><span>Open lab →</span></div>
+            <p>It's finals week at Northgate University. Guide Scout, a "blindfolded" AI assistant, through three missions: grounding answers in tools, chaining tool calls and recovering from a paper jam. Each mission ends with a short quiz.</p>
+            <div class="lab-foot"><span>3 missions + sandbox</span><span>Open lab →</span></div>
           </div>
         </a>
 
@@ -213,8 +213,7 @@
           <label for="model">Model</label>
           <button id="load-models" class="btn" type="button" style="padding:4px 10px;font-size:.78rem">Load models</button>
         </div>
-        <input id="model" type="text" list="model-list" autocomplete="off" spellcheck="false" placeholder="Load the list or type a model ID" />
-        <datalist id="model-list"></datalist>
+        <input id="model" type="text" autocomplete="off" spellcheck="false" placeholder="Load the list or type a model ID" />
         <p id="model-status" class="note" role="status"></p>
         <p id="provider-note" class="note"></p>
 
@@ -232,9 +231,11 @@
   </dialog>
 
   <script src="shared/providers.js"></script>
+  <script src="shared/model-picker.js"></script>
   <script>
     const CP = window.CourseProviders;
     const $ = (id) => document.getElementById(id);
+    const modelPicker = CourseModelPicker.attach($("model"));
 
     // The provider shown in the dialog. Saving makes it the active provider for every lab.
     let editing = CP.getActiveProvider();
@@ -269,7 +270,7 @@
       $("toggle-key").textContent = "Show";
       $("remember").checked = profile.remembered;
       $("model").value = profile.model;
-      $("model-list").innerHTML = "";
+      modelPicker.clear();
       $("key-link").href = info.keyLink;
       $("key-link").textContent = `Get a key from ${info.label} ↗`;
       $("provider-note").textContent = info.note;
@@ -289,8 +290,9 @@
       try {
         const list = await CP.listModels(p, key, force);
         if (version !== modelsVersion) return;
-        $("model-list").innerHTML = list.models.map((m) => `<option value="${m.id.replace(/"/g, "&quot;")}">${m.name === m.id ? "" : m.name.replace(/</g, "&lt;")}</option>`).join("");
-        $("model-status").textContent = `${list.models.length} models${list.cached ? " (cached)" : ""}. Click the model box to pick one or type to filter. A listed model isn't guaranteed to support tools.`;
+        modelPicker.setModels(list.models);
+        const free = list.models.filter((m) => m.free).length;
+        $("model-status").textContent = `${list.models.length} models${free ? `, ${free} free` : ""}${list.cached ? " (cached)" : ""}. Click the model box to pick one, or type to filter. A listed model isn't guaranteed to support tools.`;
         if (!$("model").value && list.models.length) {
           const suggested = CP.PROVIDERS[p].defaultModel;
           $("model").value = suggested && list.models.some((m) => m.id === suggested) ? suggested : "";
@@ -337,7 +339,7 @@
       CP.forgetKey(editing);
       $("api-key").value = "";
       $("remember").checked = false;
-      $("model-list").innerHTML = "";
+      modelPicker.clear();
       renderStatus();
       setMessage(`${CP.PROVIDERS[editing].label} key removed from this browser.`, "ok");
     };
