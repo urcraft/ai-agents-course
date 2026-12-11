@@ -18,7 +18,7 @@
 ---
 
 ## 2. File Structure & External Dependencies
-The entire app lives in a single self-contained HTML file (`campusquest_interactive_react_ai_agent_lab.html`, ~2,590 lines) with inline `<style>` and `<script>` blocks—no build step or bundler required.
+The app lives in one HTML file (`campusquest_interactive_react_ai_agent_lab.html`, ~2,630 lines) with inline `<style>` and `<script>` blocks, plus the course-wide `shared/providers.js` for live model calls. There is no build step or bundler.
 
 ### CDN Libraries Used
 - **Tailwind CSS v3.4.17:** `https://cdn.tailwindcss.com/3.4.17`
@@ -44,9 +44,9 @@ The entire app lives in a single self-contained HTML file (`campusquest_interact
 ### Global `state` Object
 - `missionIndex` (`0..4`), `completedMissions` (`Set` of mission IDs)
 - `onboardingStep` (`0..2`), `quizQuestionIndex` (`0..2`)
-- `engineMode`: `"live"` | `"sim"` (starts as `"live"` only when a stored key exists)
-- `apiKey`: read from the course-wide key `ai-agent-course:key:gemini` (localStorage if the learner ticked "Remember" on the course home page, otherwise sessionStorage). No key is bundled.
-- `model`: `"gemini-2.5-flash"` (default, persisted under `ai-agent-course:model:gemini`)
+- `engineMode`: `"live"` | `"sim"` (starts as `"live"` only when the active provider has a stored key and model)
+- `provider`: `"gemini"` | `"openai"` | `"anthropic"` | `"openrouter"`, from `ai-agent-course:provider`
+- `apiKey`, `model`: the active provider's settings from `ai-agent-course:key:<provider>` (localStorage if "Remember" was ticked, otherwise sessionStorage) and `ai-agent-course:model:<provider>`. No key is bundled.
 - `traceView`: `"story"` (plain English for non-technical students) | `"json"` (raw payload view for CS students)
 - `autoRun`: `boolean` (when `false`, execution pauses before each LLM call and each tool execution so the student clicks **Ask Scout to Think →** and **Execute Tool (Act as App) ⚡**)
 - `world`: Mutable campus state per mission (`studentName`, `wallet`, `mealSwipes`, `libraryRoomBookedBy`, `printLabJammed`, `orders`, `prints`, `scienceLabLocked`)
@@ -68,8 +68,9 @@ The entire app lives in a single self-contained HTML file (`campusquest_interact
   1. Appends user goal to `chatMessages`, `geminiHistory`, and `trace`.
   2. Loops up to `state.maxLoops`:
      - Calls `waitForUserStep(...)` unless `state.autoRun` is checked.
-     - Invokes `callGeminiStep()` (REST `POST` to `generativelanguage.googleapis.com/v1beta/models/${state.model}:generateContent`). **Automatic Fallback:** If the live API call fails (network, quota, key error), it switches `state.engineMode = "sim"`, displays a toast, and calls `callSimulatorStep(userPrompt)`.
-     - If `stepResult.kind === "tool_call"`: logs `thought` and `tool_call` in `state.trace`, pauses via `waitForUserStep("Execute Tool (Act as App) ⚡", ...)`, executes `executeCampusTool(name, args)`, animates the SVG signal beam (`animateToolSignal(buildingId, isError)`), appends a `functionResponse` turn to `geminiHistory`, and logs the `observation`.
+     - Invokes `callLiveStep()`, which calls `CourseProviders.callModel()` from `shared/providers.js` for the selected provider. **Automatic Fallback:** If the live call fails (network, quota, key error), it switches `state.engineMode = "sim"`, displays a toast, and calls `simulatorStepWithHistory(userPrompt)`.
+     - `state.geminiHistory` holds the conversation in Gemini `contents` shape for every provider. Tool calls and results carry an `id`; model turns also keep a provider-native copy (`native`) so they replay exactly. Simulator steps are written to the history too, so switching to a live model mid-run keeps tool calls and results paired.
+     - If `stepResult.kind === "tool_call"`: logs `thought` and `tool_call` in `state.trace`, pauses via `waitForUserStep("Execute Tool (Act as App) ⚡", ...)`, executes `executeCampusTool(name, args)`, animates the SVG signal beam (`animateToolSignal(buildingId, isError)`), appends a `functionResponse` turn (with the call's `id`) to `geminiHistory`, and logs the `observation`.
      - If `stepResult.kind === "answer"`: logs final answer, plays success chime, and checks `MISSIONS[state.missionIndex].checkWin(state.world, state.trace)` to reveal `#btn-open-quiz`.
 - **Interactive Campus SVG (`#campus-svg`):**
   - 4 clickable building nodes (`.building-node` with `data-building`): `library`, `cafe`, `print_lab`, `science_hall`.
@@ -82,14 +83,15 @@ The entire app lives in a single self-contained HTML file (`campusquest_interact
 - `#modal-quiz`: Multi-question mastery check (`renderQuizQuestion()`).
 - `#modal-grad`: Completion screen with confetti and 4-concept recap.
 - `#modal-hood`: 4 tabs (`prompt`, `tools`, `payload`, `cheatsheet`) rendered by `renderHoodTab(tab)`.
-- `#modal-settings`: Engine mode selector, API key input, model selector (`gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-2.5-pro`), and live **Test Connection** button (`#btn-test-key`).
+- `#modal-settings`: Engine mode selector, provider selector, API key input, model field with **Load models** (provider model list, cached 24 h), and **Test Connection** (`#btn-test-key`). Saving writes the same storage the course home page uses.
 
 ---
 
 ## 7. Notes & Gotchas for the Next Coding Agent
-1. **API Key Security:** No key is hardcoded. The course home page (`index.html`) saves the learner's own Gemini key; the lab reads and writes the same storage names (`KEY_STORAGE`, `MODEL_STORAGE`). Keep these names in sync across pages. Old `cq_gemini_*` entries are deleted on load.
+1. **API Key Security:** No key is hardcoded. The course home page (`index.html`) saves the learner's own Gemini key; the lab reads and writes the same settings for Gemini, OpenAI, Anthropic and OpenRouter. All storage access goes through `shared/providers.js`. Old `cq_gemini_*` entries are deleted on load.
 2. **Legacy Element IDs:** After renaming the agent from `Pip` to `Scout`, a few internal SVG/DOM IDs still use `pip` (`#pip-booth`, `#pip-glow`, `#pip-status-line1`, `#pip-status-line2`, `setPipVisual()`). Leave them paired or update both HTML and JS references together if refactoring.
 3. **Resilience:** `localStorage` reads/writes are wrapped in `try/catch` blocks so the app runs cleanly inside sandboxed iframes or restricted environments.
 4. **Adding New Missions or Tools:**
    - Add tool schemas to `TOOL_DEFS`, implement execution in `executeCampusTool()`, and add simulator branches in `callSimulatorStep()`.
    - Add mission objects to `MISSIONS` with `initialWorld()`, `checkWin(world, trace)`, and a `quiz.questions` array.
+5. **Adding a Provider:** Add it to `PROVIDERS` in `shared/providers.js` and handle it in `headers()`, `buildRequest()`, `normalizeResponse()` and `listModels()`. Non-Gemini providers reject a tool call with no result, so keep `repairHistory()` in the request path.

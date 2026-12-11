@@ -135,9 +135,9 @@
           <span class="hidden sm:inline">Guide</span>
         </button>
 
-        <button id="btn-engine-toggle" type="button" class="game-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer" title="Switch between Live Gemini API and Built-in Simulator">
+        <button id="btn-engine-toggle" type="button" class="game-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer" title="Switch between the live model and the Built-in Simulator">
           <span id="engine-dot" class="w-2 h-2 rounded-full bg-zinc-950"></span>
-          <span id="engine-label">Live Gemini</span>
+          <span id="engine-label">Simulator</span>
         </button>
 
         <button id="btn-sound" type="button" class="game-btn p-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white cursor-pointer" title="Toggle sound effects" aria-label="Toggle sound effects">
@@ -593,7 +593,7 @@
       <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
         <div class="flex items-center gap-2">
           <i data-lucide="settings" class="w-4 h-4 text-slate-700"></i>
-          <h3 class="font-bold text-sm sm:text-base text-slate-900">Engine &amp; Gemini Settings</h3>
+          <h3 class="font-bold text-sm sm:text-base text-slate-900">Engine &amp; Model Settings</h3>
         </div>
         <button id="btn-close-settings" type="button" class="p-1 rounded-lg hover:bg-slate-200/70 text-slate-500 transition cursor-pointer" aria-label="Close">
           <i data-lucide="x" class="w-4 h-4"></i>
@@ -604,7 +604,7 @@
           <label class="block font-bold text-slate-700 mb-1.5">Execution Engine</label>
           <div class="grid grid-cols-2 gap-2">
             <button id="set-mode-live" type="button" class="px-3 py-2 rounded-xl border text-left transition cursor-pointer">
-              <div class="font-bold text-slate-900">Live Gemini API</div>
+              <div class="font-bold text-slate-900">Live Model API</div>
               <div class="text-[11px] text-slate-500 mt-0.5">Real LLM function calling</div>
             </button>
             <button id="set-mode-sim" type="button" class="px-3 py-2 rounded-xl border text-left transition cursor-pointer">
@@ -615,18 +615,24 @@
         </div>
 
         <div>
-          <label for="input-api-key" class="block font-bold text-slate-700 mb-1">Gemini API Key</label>
-          <input id="input-api-key" type="password" class="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
-          <p class="text-[11px] text-slate-500 mt-1">Use your own key (<a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" class="underline">get one free</a>). It is shared with the course home page and stays in this browser; requests go only to Google. If a live request fails, the app falls back to the Built-in Simulator.</p>
+          <label for="select-provider" class="block font-bold text-slate-700 mb-1">Provider</label>
+          <select id="select-provider" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"></select>
         </div>
 
         <div>
-          <label for="select-model" class="block font-bold text-slate-700 mb-1">Gemini Model</label>
-          <select id="select-model" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40">
-            <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended)</option>
-            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-          </select>
+          <label for="input-api-key" class="block font-bold text-slate-700 mb-1">API Key</label>
+          <input id="input-api-key" type="password" autocomplete="off" spellcheck="false" class="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
+          <p class="text-[11px] text-slate-500 mt-1"><a id="link-get-key" href="#" target="_blank" rel="noreferrer" class="underline">Get a key</a>. Settings are shared with the <a href="index.html" class="underline">course home page</a> and stay in this browser. <span id="provider-note"></span> If a live request fails, the app falls back to the Built-in Simulator.</p>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label for="select-model" class="block font-bold text-slate-700">Model</label>
+            <button id="btn-load-models" type="button" class="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer">Load models</button>
+          </div>
+          <input id="select-model" type="text" list="model-options" autocomplete="off" spellcheck="false" placeholder="Load the list or type a model ID" class="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40" />
+          <datalist id="model-options"></datalist>
+          <p id="model-status" class="text-[11px] text-slate-500 mt-1"></p>
         </div>
 
         <div class="flex items-center justify-between pt-2 border-t border-slate-100">
@@ -640,26 +646,15 @@
     </div>
   </div>
 
+  <script src="shared/providers.js"></script>
   <script>
     /* =========================================================================
        1. CONFIGURATION, MISSIONS & PEDAGOGICAL CONTENT
        ========================================================================= */
-    // API keys are never bundled. The course home page (index.html) saves the
-    // learner's own Gemini key in this browser: localStorage if "Remember" is ticked, otherwise
-    // sessionStorage for the current tab. Both pages share these storage names.
-    const KEY_STORAGE = "ai-agent-course:key:gemini";
-    const MODEL_STORAGE = "ai-agent-course:model:gemini";
-    function readStoredKey() {
-      try { return localStorage.getItem(KEY_STORAGE) || sessionStorage.getItem(KEY_STORAGE) || ""; } catch (_) { return ""; }
-    }
-    function writeStoredKey(key) {
-      try {
-        const remembered = !!localStorage.getItem(KEY_STORAGE);
-        localStorage.removeItem(KEY_STORAGE);
-        sessionStorage.removeItem(KEY_STORAGE);
-        if (key) (remembered ? localStorage : sessionStorage).setItem(KEY_STORAGE, key);
-      } catch (_) {}
-    }
+    // API keys are never bundled. The course home page (index.html) saves the learner's
+    // provider, model and own API key in this browser; shared/providers.js reads and writes
+    // them and talks to Gemini, OpenAI, Anthropic and OpenRouter.
+    const CP = window.CourseProviders;
 
     const TOOL_DEFS = [
       {
@@ -1032,9 +1027,10 @@
       completedMissions: new Set(),
       onboardingStep: 0,
       quizQuestionIndex: 0,
-      engineMode: "sim", // "live" | "sim" (switched to "live" below when a key is stored)
+      engineMode: "sim", // "live" | "sim" (switched to "live" below when a provider is set up)
+      provider: "gemini", // see CP.PROVIDERS
       apiKey: "",
-      model: "gemini-2.5-flash",
+      model: "",
       soundOn: true,
       traceView: "story", // "story" | "json"
       autoRun: false,
@@ -1059,11 +1055,15 @@
       // Remove keys saved by older prototype versions of this page.
       localStorage.removeItem("cq_gemini_key");
       localStorage.removeItem("cq_gemini_model");
-      const savedKey = readStoredKey();
-      const savedModel = localStorage.getItem(MODEL_STORAGE);
-      if (savedKey) { state.apiKey = savedKey; state.engineMode = "live"; }
-      if (savedModel) state.model = savedModel;
     } catch (_) {}
+    (function loadModelSettings() {
+      const cfg = CP.getActiveConfig();
+      state.provider = cfg.provider;
+      state.apiKey = cfg.key;
+      state.model = cfg.model;
+      if (cfg.ready) state.engineMode = "live";
+    })();
+    function providerShort() { return CP.PROVIDERS[state.provider].short; }
 
     /* =========================================================================
        3. SYNTHESIZED SOUND EFFECTS (WEB AUDIO API)
@@ -1310,65 +1310,62 @@
     /* =========================================================================
        5. LIVE GEMINI API + SMART BUILT-IN REACT SIMULATOR
        ========================================================================= */
-    async function callGeminiStep() {
+    async function callLiveStep() {
       const activeDecls = TOOL_DEFS
         .filter(t => state.enabledTools.has(t.name))
         .map(t => t.schema);
 
-      const payload = {
-        systemInstruction: { parts: [{ text: buildSystemPrompt() }] },
-        contents: state.geminiHistory,
-        generationConfig: { temperature: 0.2 }
-      };
-      if (activeDecls.length > 0) {
-        payload.tools = [{ functionDeclarations: activeDecls }];
+      let result;
+      try {
+        result = await CP.callModel({
+          provider: state.provider,
+          key: state.apiKey.trim(),
+          model: state.model,
+          system: buildSystemPrompt(),
+          contents: state.geminiHistory,
+          tools: activeDecls,
+          temperature: 0.2
+        });
+      } catch (err) {
+        if (err.exchange) state.lastApiPayload = err.exchange;
+        throw err;
       }
+      state.lastApiPayload = result.exchange;
 
-      state.lastApiPayload = {
-        endpoint: `https://generativelanguage.googleapis.com/v1beta/models/${state.model}:generateContent`,
-        request: payload
-      };
+      // Preserve the exact model turn in history (provider-native copy included)
+      const content = result.content;
+      state.geminiHistory.push(content);
 
-      if (!state.apiKey.trim()) throw new Error("no API key set — add one on the course home page or in Settings");
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(state.model)}:generateContent?key=${encodeURIComponent(state.apiKey.trim())}`;
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-
-      const data = await res.json().catch(() => ({}));
-      state.lastApiPayload.response = data;
-
-      if (!res.ok) {
-        const msg = (data && data.error && data.error.message) ? data.error.message : `HTTP ${res.status}`;
-        throw new Error(msg);
-      }
-
-      const candidate = data.candidates && data.candidates[0];
-      if (!candidate || !candidate.content || !candidate.content.parts) {
-        throw new Error("Empty model response");
-      }
-
-      // Preserve exact model turn in history
-      state.geminiHistory.push(candidate.content);
-
-      const parts = candidate.content.parts;
+      const parts = content.parts || [];
       const fnPart = parts.find(p => p.functionCall);
-      const textParts = parts.filter(p => p.text).map(p => p.text).join("\n").trim();
+      const textParts = parts.filter(p => p.text && !p.thought).map(p => p.text).join("\n").trim();
 
       if (fnPart) {
         return {
           kind: "tool_call",
           thought: textParts || `I should call ${fnPart.functionCall.name} to gather live campus information or perform the next step.`,
           toolName: fnPart.functionCall.name,
-          toolArgs: fnPart.functionCall.args || {}
+          toolArgs: fnPart.functionCall.args || {},
+          callId: fnPart.functionCall.id
         };
       }
       return {
         kind: "answer",
         text: textParts || "All done!"
       };
+    }
+
+    // Simulator steps are also written to the history, so a learner can switch to a live
+    // model mid-conversation and every tool result still has a matching tool call.
+    function simulatorStepWithHistory(userPrompt) {
+      const step = callSimulatorStep(userPrompt);
+      if (step.kind === "tool_call") {
+        step.callId = CP.newCallId();
+        state.geminiHistory.push({ role: "model", parts: [{ functionCall: { id: step.callId, name: step.toolName, args: step.toolArgs } }] });
+      } else {
+        state.geminiHistory.push({ role: "model", parts: [{ text: step.text }] });
+      }
+      return step;
     }
 
     function callSimulatorStep(userPrompt) {
@@ -1622,24 +1619,24 @@
           await waitForUserStep("Ask Scout to Think →", "Paused — click 'Ask Scout to Think →' to call the LLM");
           if (state.aborted) break;
 
-          setStatus("violet", state.engineMode === "live" ? `Scout (${state.model}) is thinking...` : "Scout (Simulator) is thinking...");
+          setStatus("violet", state.engineMode === "live" ? `Scout (${providerShort()} · ${state.model}) is thinking...` : "Scout (Simulator) is thinking...");
           setPipVisual("Reasoning inside booth...", "Deciding next tool or answer", true);
           playSound("think");
 
           let stepResult;
           if (state.engineMode === "live") {
             try {
-              stepResult = await callGeminiStep();
+              stepResult = await callLiveStep();
             } catch (err) {
               // Seamless fallback to Built-in Simulator so students are never stuck!
               state.engineMode = "sim";
               renderEngineBadge();
-              showToast(`Live Gemini unavailable (${err.message}). Switched to Built-in Simulator so you can keep playing!`, "amber");
-              stepResult = callSimulatorStep(userPrompt);
+              showToast(`Live ${providerShort()} unavailable (${err.message}). Switched to Built-in Simulator so you can keep playing!`, "amber");
+              stepResult = simulatorStepWithHistory(userPrompt);
             }
           } else {
             await new Promise(r => setTimeout(r, 380));
-            stepResult = callSimulatorStep(userPrompt);
+            stepResult = simulatorStepWithHistory(userPrompt);
           }
 
           if (state.aborted) break;
@@ -1650,7 +1647,7 @@
               type: "thought",
               title: "Scout's Thought",
               story: stepResult.thought,
-              json: { model: state.engineMode === "live" ? state.model : "simulator", thought: stepResult.thought }
+              json: { provider: state.engineMode === "live" ? state.provider : "simulator", model: state.engineMode === "live" ? state.model : "simulator", thought: stepResult.thought }
             });
             state.trace.push({
               type: "tool_call",
@@ -1671,11 +1668,12 @@
             playSound(exec.ok ? "tool" : "error");
             animateToolSignal(exec.building, !exec.ok);
 
-            // Feed observation back into Gemini history
+            // Feed observation back into the model's conversation history
             state.geminiHistory.push({
               role: "user",
               parts: [{
                 functionResponse: {
+                  id: stepResult.callId,
                   name: stepResult.toolName,
                   response: { result: exec.data }
                 }
@@ -2060,11 +2058,13 @@
       if (state.engineMode === "live") {
         btn.className = "game-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-extrabold bg-lime-400 hover:bg-lime-300 text-zinc-950 cursor-pointer";
         dot.className = "w-2 h-2 rounded-full bg-zinc-950 animate-pulse";
-        lbl.textContent = "Live Gemini";
+        lbl.textContent = `Live ${providerShort()}`;
+        btn.title = `Live: ${CP.PROVIDERS[state.provider].label} · ${state.model}. Click to switch to the Built-in Simulator.`;
       } else {
         btn.className = "game-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-extrabold bg-amber-300 hover:bg-amber-200 text-zinc-950 cursor-pointer";
         dot.className = "w-2 h-2 rounded-full bg-zinc-950";
         lbl.textContent = "Simulator";
+        btn.title = "Built-in Simulator. Click to switch to the live model set on the course home page.";
       }
     }
 
@@ -2339,9 +2339,9 @@
       } else if (tab === "payload") {
         const txt = state.lastApiPayload
           ? JSON.stringify(state.lastApiPayload, null, 2)
-          : "Run a step in Live Gemini mode to inspect the live JSON request and response payload (API key excluded).";
+          : "Run a step with a live model to inspect the JSON request and response payload (API key excluded).";
         el.innerHTML = `
-          <p class="text-slate-600 mb-2">Latest Gemini API exchange (credentials stripped):</p>
+          <p class="text-slate-600 mb-2">Latest ${escapeHtml(state.lastApiPayload ? state.lastApiPayload.provider : "model")} API exchange (the API key is sent in a header and is not shown):</p>
           <pre class="p-3.5 rounded-xl bg-slate-900 text-emerald-300 font-mono text-[11px] overflow-x-auto leading-relaxed">${escapeHtml(txt)}</pre>
         `;
       } else {
@@ -2371,8 +2371,45 @@
       const idleCls = "px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-left transition cursor-pointer";
       liveBtn.className = state.engineMode === "live" ? activeCls : idleCls;
       simBtn.className = state.engineMode === "sim" ? activeCls : idleCls;
-      document.getElementById("input-api-key").value = state.apiKey;
-      document.getElementById("select-model").value = state.model;
+    }
+
+    // Provider shown in the settings modal (may differ from state.provider until saved)
+    let settingsProvider = "gemini";
+    let modelListVersion = 0;
+    function showSettingsProvider(p) {
+      settingsProvider = p;
+      modelListVersion++;
+      const info = CP.PROVIDERS[p];
+      const profile = p === state.provider ? { key: state.apiKey, model: state.model } : CP.loadProfile(p);
+      document.getElementById("select-provider").value = p;
+      document.getElementById("input-api-key").value = profile.key;
+      document.getElementById("select-model").value = profile.model;
+      document.getElementById("model-options").innerHTML = "";
+      document.getElementById("link-get-key").href = info.keyLink;
+      document.getElementById("link-get-key").textContent = `Get a ${info.short} key`;
+      document.getElementById("provider-note").textContent = info.note;
+      document.getElementById("model-status").textContent = info.defaultModel
+        ? `Suggested: ${info.defaultModel}.`
+        : "Load models to pick one your key can use, or type a model ID.";
+      if (profile.key || p === "openrouter") loadModelOptions(false);
+    }
+    async function loadModelOptions(force) {
+      const p = settingsProvider;
+      const version = ++modelListVersion;
+      const key = document.getElementById("input-api-key").value.trim();
+      const status = document.getElementById("model-status");
+      if (!key && p !== "openrouter") { status.textContent = "Paste a key first, then load models."; return; }
+      status.textContent = "Loading models...";
+      try {
+        const list = await CP.listModels(p, key, force);
+        if (version !== modelListVersion) return;
+        document.getElementById("model-options").innerHTML = list.models
+          .map(m => `<option value="${escapeHtml(m.id)}">${m.name === m.id ? "" : escapeHtml(m.name)}</option>`).join("");
+        status.textContent = `${list.models.length} models${list.cached ? " (cached)" : ""}. Click the box to pick one or type to filter.`;
+      } catch (err) {
+        if (version !== modelListVersion) return;
+        status.textContent = `Couldn't load models: ${err.message}. You can still type a model ID.`;
+      }
     }
 
     /* =========================================================================
@@ -2451,7 +2488,7 @@
       document.getElementById("btn-engine-toggle").addEventListener("click", () => {
         state.engineMode = state.engineMode === "live" ? "sim" : "live";
         renderEngineBadge();
-        showToast(state.engineMode === "live" ? `Switched to Live Gemini (${state.model})` : "Switched to Built-in ReAct Simulator", "emerald");
+        showToast(state.engineMode === "live" ? `Switched to Live ${providerShort()} (${state.model || "no model set"})` : "Switched to Built-in ReAct Simulator", "emerald");
       });
 
       document.getElementById("btn-sound").addEventListener("click", () => {
@@ -2477,8 +2514,13 @@
 
       // Settings modal
       const setModal = document.getElementById("modal-settings");
+      document.getElementById("select-provider").innerHTML = CP.IDS
+        .map(p => `<option value="${p}">${escapeHtml(CP.PROVIDERS[p].label)}</option>`).join("");
+      document.getElementById("select-provider").addEventListener("change", e => showSettingsProvider(e.target.value));
+      document.getElementById("btn-load-models").addEventListener("click", () => loadModelOptions(true));
       document.getElementById("btn-settings").addEventListener("click", () => {
         renderSettingsModalState();
+        showSettingsProvider(state.provider);
         setModal.classList.remove("hidden");
         setModal.classList.add("flex");
       });
@@ -2495,11 +2537,18 @@
         renderSettingsModalState();
       });
       document.getElementById("btn-save-settings").addEventListener("click", () => {
-        state.apiKey = document.getElementById("input-api-key").value.trim();
-        state.model = document.getElementById("select-model").value;
-        if (!state.apiKey && state.engineMode === "live") state.engineMode = "sim";
-        writeStoredKey(state.apiKey);
-        try { localStorage.setItem(MODEL_STORAGE, state.model); } catch (_) {}
+        const key = document.getElementById("input-api-key").value.trim();
+        const model = document.getElementById("select-model").value.trim();
+        if (state.engineMode === "live" && (!key || !model)) {
+          showToast("Live mode needs an API key and a model. Add them, or choose the Built-in Simulator.", "rose");
+          return;
+        }
+        if (state.provider !== settingsProvider || state.model !== model) state.geminiHistory = []; // other providers can't replay this history
+        state.provider = settingsProvider;
+        state.apiKey = key;
+        state.model = model;
+        const remembered = CP.loadProfile(settingsProvider).remembered;
+        if (!CP.saveProfile(settingsProvider, { key, model, remembered })) showToast("Browser storage is unavailable; settings last until you reload.", "amber");
         renderEngineBadge();
         setModal.classList.add("hidden");
         setModal.classList.remove("flex");
@@ -2508,22 +2557,14 @@
 
       document.getElementById("btn-test-key").addEventListener("click", async () => {
         const key = document.getElementById("input-api-key").value.trim();
-        const model = document.getElementById("select-model").value;
-        if (!key) {
-          showToast("Please enter a Gemini API key first.", "rose");
+        const model = document.getElementById("select-model").value.trim();
+        if (!key || !model) {
+          showToast("Please enter an API key and a model first.", "rose");
           return;
         }
         showToast(`Testing connection to ${model}...`, "violet");
         try {
-          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Say OK" }] }] })
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error((data && data.error && data.error.message) || `HTTP ${res.status}`);
-          }
+          await CP.testConnection({ provider: settingsProvider, key, model });
           showToast(`Connected to ${model} successfully!`, "emerald");
         } catch (err) {
           showToast(`Connection failed: ${err.message}. Built-in Simulator is ready as fallback.`, "amber");

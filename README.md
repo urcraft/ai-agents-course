@@ -10,13 +10,21 @@ Interactive, in-browser labs for learning how AI agents reason, call tools and r
 | --- | --- |
 | [CampusQuest: ReAct Agent Lab](https://urcraft.github.io/ai-agents-course/campusquest_interactive_react_ai_agent_lab.html) | The ReAct loop (Thought → Action → Observation), function calling, error recovery and tool guardrails, across four missions with quizzes. |
 
-## API keys
+## API keys and providers
 
-Every lab runs without a key using a built-in simulator. To use a live model, open the course home page, choose **Manage API key** and paste your own [Gemini API key](https://aistudio.google.com/apikey).
+Every lab runs without a key using a built-in simulator. To use a live model, open the course home page, choose **Manage API key**, pick a provider and paste your own key:
 
-- By default the key is kept in the tab's `sessionStorage`. Tick **Remember on this browser** to keep it in `localStorage`.
-- Labs read it from the shared storage name `ai-agent-course:key:gemini` (model: `ai-agent-course:model:gemini`).
-- Requests go directly from the browser to Google. Browser storage is not a secret vault, so don't use a shared computer.
+| Provider | API used | Get a key |
+| --- | --- | --- |
+| Google Gemini | `generateContent` | [Google AI Studio](https://aistudio.google.com/apikey) |
+| OpenAI | Responses API | [OpenAI platform](https://platform.openai.com/api-keys) |
+| Anthropic (Claude) | Messages API (direct browser access) | [Claude platform](https://platform.claude.com/settings/keys) |
+| OpenRouter | Chat Completions (OpenAI-compatible) | [OpenRouter](https://openrouter.ai/settings/keys) |
+
+- **Load models** lists the models your key can use (cached for 24 hours), or you can type a model ID.
+- Keys are stored separately for each provider. By default a key lives in the tab's `sessionStorage`; tick **Remember on this browser** to keep it in `localStorage`.
+- Requests go directly from the browser to the chosen provider. Browser storage is not a secret vault, so don't use a shared computer.
+- All provider code lives in [`shared/providers.js`](shared/providers.js), which every page loads. Labs keep conversation history in Gemini's `contents` shape and the module translates it for each provider.
 
 ## Development
 

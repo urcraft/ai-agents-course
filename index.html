@@ -134,7 +134,7 @@
     </section>
 
     <section class="card banner" aria-labelledby="banner-title">
-      <p id="banner-title"><strong id="banner-strong">Optional: connect a live model.</strong> <span id="banner-text">Every lab has a built-in simulator. Add your own Gemini API key once here and the labs use the real model.</span></p>
+      <p id="banner-title"><strong id="banner-strong">Optional: connect a live model.</strong> <span id="banner-text">Every lab has a built-in simulator. Add your own API key once here (Gemini, OpenAI, Claude or OpenRouter) and the labs use a real model.</span></p>
       <button id="open-settings-2" class="btn amber" type="button">🔑 Manage API key</button>
     </section>
 
@@ -180,44 +180,50 @@
   </main>
 
   <footer>
-    <div class="wrap">Your API key never leaves your browser except in requests to the model provider. The labs work without one.</div>
+    <div class="wrap">Your API key never leaves your browser except in requests to the model provider you choose. The labs work without one.</div>
   </footer>
+
 
   <dialog id="settings" aria-labelledby="settings-title">
     <form id="settings-form" method="dialog">
       <div class="dlg-head">
         <div>
           <span class="eyebrow">Connect your model</span>
-          <h2 id="settings-title">Course API key</h2>
+          <h2 id="settings-title">Course model settings</h2>
         </div>
         <button class="x" id="close-settings" type="button" aria-label="Close settings">×</button>
       </div>
       <div class="dlg-body">
-        <p>Use your own Google Gemini API key. Every lab in this course reads it from this browser, and requests go directly to Google using your quota.</p>
+        <p>Use your own API key. Every lab in this course reads these settings from this browser, and requests go directly to the provider you pick, using your quota.</p>
 
-        <label for="api-key">Gemini API key</label>
+        <label for="provider">Provider</label>
+        <select id="provider"></select>
+
+        <label for="api-key">API key</label>
         <div class="row">
-          <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your Gemini API key" />
+          <input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste this provider's API key" />
           <button id="toggle-key" class="btn" type="button" aria-label="Show key">Show</button>
         </div>
-        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" class="note">Get a free key from Google AI Studio ↗</a>
+        <a id="key-link" href="#" target="_blank" rel="noreferrer" class="note">Get an API key ↗</a>
 
         <label class="check"><input id="remember" type="checkbox" /> Remember on this browser</label>
-        <p class="note">By default the key is kept in this tab's session storage and is cleared when you close the tab. Ticking "Remember" saves it in local storage instead. Neither is a secret vault: other pages on this GitHub Pages site can read it. Don't use a shared computer for this.</p>
+        <p class="note">By default the key is kept in this tab's session storage and is cleared when you close the tab. Ticking "Remember" saves it in local storage instead. Neither is a secret vault: other pages on this GitHub Pages site can read it. Keys are stored separately for each provider. Don't use a shared computer for this.</p>
 
-        <label for="model">Default model</label>
-        <select id="model">
-          <option value="gemini-2.5-flash">gemini-2.5-flash (recommended)</option>
-          <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-          <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-        </select>
+        <div class="row" style="align-items:flex-end;justify-content:space-between">
+          <label for="model">Model</label>
+          <button id="load-models" class="btn" type="button" style="padding:4px 10px;font-size:.78rem">Load models</button>
+        </div>
+        <input id="model" type="text" list="model-list" autocomplete="off" spellcheck="false" placeholder="Load the list or type a model ID" />
+        <datalist id="model-list"></datalist>
+        <p id="model-status" class="note" role="status"></p>
+        <p id="provider-note" class="note"></p>
 
         <p id="settings-message" class="msg" role="status"></p>
 
         <div class="dlg-actions">
           <div class="row">
             <button id="forget" class="btn" type="button">Forget key</button>
-            <button id="test" class="btn" type="button">Test key</button>
+            <button id="test" class="btn" type="button">Test</button>
           </div>
           <button id="save" class="btn lime" type="submit">Save</button>
         </div>
@@ -225,39 +231,26 @@
     </form>
   </dialog>
 
+  <script src="shared/providers.js"></script>
   <script>
-    // Shared with every lab page on this site. Keep these names in sync with the labs.
-    const KEY_STORAGE = "ai-agent-course:key:gemini";
-    const MODEL_STORAGE = "ai-agent-course:model:gemini";
+    const CP = window.CourseProviders;
     const $ = (id) => document.getElementById(id);
 
-    let storageFailed = false;
-    const profile = { key: "", model: "gemini-2.5-flash", remembered: false };
-    try {
-      profile.key = localStorage.getItem(KEY_STORAGE) || sessionStorage.getItem(KEY_STORAGE) || "";
-      profile.remembered = !!localStorage.getItem(KEY_STORAGE);
-      profile.model = localStorage.getItem(MODEL_STORAGE) || profile.model;
-    } catch (_) { storageFailed = true; }
+    // The provider shown in the dialog. Saving makes it the active provider for every lab.
+    let editing = CP.getActiveProvider();
+    let modelsVersion = 0;
+
+    $("provider").innerHTML = CP.IDS.map((p) => `<option value="${p}">${CP.PROVIDERS[p].label}</option>`).join("");
 
     function renderStatus() {
-      const has = !!profile.key;
-      $("key-dot").classList.toggle("ok", has);
-      $("key-label").textContent = has ? (profile.remembered ? "Key saved" : "Key set for this tab") : "Add API key";
-      $("banner-strong").textContent = has ? "Live model connected." : "Optional: connect a live model.";
-      $("banner-text").textContent = has
-        ? `Labs will use ${profile.model} with your key. You can still switch to the simulator inside each lab.`
-        : "Every lab has a built-in simulator. Add your own Gemini API key once here and the labs use the real model.";
-    }
-
-    function openSettings() {
-      $("api-key").value = profile.key;
-      $("api-key").type = "password";
-      $("toggle-key").textContent = "Show";
-      $("remember").checked = profile.remembered;
-      $("model").value = profile.model;
-      $("settings-message").textContent = storageFailed ? "Browser storage is unavailable here, so the key can't be shared with the labs." : "";
-      $("settings-message").className = storageFailed ? "msg err" : "msg";
-      $("settings").showModal();
+      const cfg = CP.getActiveConfig();
+      const info = CP.PROVIDERS[cfg.provider];
+      $("key-dot").classList.toggle("ok", cfg.ready);
+      $("key-label").textContent = cfg.ready ? `${info.short} · ${cfg.model}` : (cfg.key ? "Choose a model" : "Add API key");
+      $("banner-strong").textContent = cfg.ready ? "Live model connected." : "Optional: connect a live model.";
+      $("banner-text").textContent = cfg.ready
+        ? `Labs will use ${cfg.model} from ${info.label} with your key${cfg.remembered ? "" : " (this tab only)"}. You can still switch to the simulator inside each lab.`
+        : "Every lab has a built-in simulator. Add your own API key once here (Gemini, OpenAI, Claude or OpenRouter) and the labs use a real model.";
     }
 
     function setMessage(text, kind) {
@@ -265,9 +258,59 @@
       $("settings-message").className = "msg" + (kind ? " " + kind : "");
     }
 
+    function showProvider(p) {
+      editing = p;
+      modelsVersion++;
+      const info = CP.PROVIDERS[p];
+      const profile = CP.loadProfile(p);
+      $("provider").value = p;
+      $("api-key").value = profile.key;
+      $("api-key").type = "password";
+      $("toggle-key").textContent = "Show";
+      $("remember").checked = profile.remembered;
+      $("model").value = profile.model;
+      $("model-list").innerHTML = "";
+      $("key-link").href = info.keyLink;
+      $("key-link").textContent = `Get a key from ${info.label} ↗`;
+      $("provider-note").textContent = info.note;
+      $("model-status").textContent = info.defaultModel
+        ? `Suggested: ${info.defaultModel}. Load models to see everything your key can use.`
+        : "Load models to choose from the models your key can use, or type a model ID.";
+      setMessage("");
+      if (profile.key || p === "openrouter") loadModels(false);
+    }
+
+    async function loadModels(force) {
+      const p = editing;
+      const version = ++modelsVersion;
+      const key = $("api-key").value.trim();
+      if (!key && p !== "openrouter") { $("model-status").textContent = "Paste a key first, then load models."; return; }
+      $("model-status").textContent = "Loading models…";
+      try {
+        const list = await CP.listModels(p, key, force);
+        if (version !== modelsVersion) return;
+        $("model-list").innerHTML = list.models.map((m) => `<option value="${m.id.replace(/"/g, "&quot;")}">${m.name === m.id ? "" : m.name.replace(/</g, "&lt;")}</option>`).join("");
+        $("model-status").textContent = `${list.models.length} models${list.cached ? " (cached)" : ""}. Click the model box to pick one or type to filter. A listed model isn't guaranteed to support tools.`;
+        if (!$("model").value && list.models.length) {
+          const suggested = CP.PROVIDERS[p].defaultModel;
+          $("model").value = suggested && list.models.some((m) => m.id === suggested) ? suggested : "";
+        }
+      } catch (err) {
+        if (version !== modelsVersion) return;
+        $("model-status").textContent = `Couldn't load models: ${err.message}. You can still type a model ID.`;
+      }
+    }
+
+    function openSettings() {
+      showProvider(CP.getActiveProvider());
+      $("settings").showModal();
+    }
+
     $("open-settings").onclick = openSettings;
     $("open-settings-2").onclick = openSettings;
     $("close-settings").onclick = () => $("settings").close();
+    $("provider").onchange = () => showProvider($("provider").value);
+    $("load-models").onclick = () => loadModels(true);
 
     $("toggle-key").onclick = () => {
       const show = $("api-key").type === "password";
@@ -279,43 +322,35 @@
     $("settings-form").addEventListener("submit", (e) => {
       e.preventDefault();
       const key = $("api-key").value.trim();
+      const model = $("model").value.trim();
       const remembered = $("remember").checked;
-      const model = $("model").value;
-      try {
-        localStorage.removeItem(KEY_STORAGE);
-        sessionStorage.removeItem(KEY_STORAGE);
-        if (key) (remembered ? localStorage : sessionStorage).setItem(KEY_STORAGE, key);
-        localStorage.setItem(MODEL_STORAGE, model);
-        storageFailed = false;
-      } catch (_) { storageFailed = true; }
-      Object.assign(profile, { key, remembered: !!key && remembered, model });
+      if (key && !model) { setMessage("Choose or type a model before saving.", "err"); return; }
+      if (!CP.saveProfile(editing, { key, model, remembered })) {
+        setMessage("Couldn't write to browser storage. The labs won't see these settings.", "err");
+        return;
+      }
       renderStatus();
-      if (storageFailed) { setMessage("Couldn't write to browser storage. The labs won't see this key.", "err"); return; }
       $("settings").close();
     });
 
     $("forget").onclick = () => {
-      try { localStorage.removeItem(KEY_STORAGE); sessionStorage.removeItem(KEY_STORAGE); } catch (_) {}
-      profile.key = ""; profile.remembered = false;
-      $("api-key").value = ""; $("remember").checked = false;
+      CP.forgetKey(editing);
+      $("api-key").value = "";
+      $("remember").checked = false;
+      $("model-list").innerHTML = "";
       renderStatus();
-      setMessage("Key removed from this browser.", "ok");
+      setMessage(`${CP.PROVIDERS[editing].label} key removed from this browser.`, "ok");
     };
 
     $("test").onclick = async () => {
       const key = $("api-key").value.trim();
-      const model = $("model").value;
+      const model = $("model").value.trim();
       if (!key) { setMessage("Paste a key first.", "err"); return; }
+      if (!model) { setMessage("Choose a model first.", "err"); return; }
       setMessage(`Testing ${model}…`);
       try {
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-          body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Reply with the single word: ready" }] }] })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
-        setMessage("✓ Key works. Remember to press Save.", "ok");
+        await CP.testConnection({ provider: editing, key, model });
+        setMessage("✓ Connected. Press Save to use it in the labs.", "ok");
       } catch (err) {
         setMessage(`✗ ${err.message}`, "err");
       }
