@@ -134,7 +134,7 @@
     </section>
 
     <section class="card banner" aria-labelledby="banner-title">
-      <p id="banner-title"><strong id="banner-strong">Optional: connect a live model.</strong> <span id="banner-text">Every lab has a built-in simulator. Add your own API key once here (Gemini, OpenAI, Claude or OpenRouter), or run a small model in your browser with no key, and the labs use a real model.</span></p>
+      <p id="banner-title"><strong id="banner-strong">Optional: connect a live model.</strong> <span id="banner-text">Every lab has a built-in simulator. Add your own API key once here (Gemini, OpenAI, Claude or OpenRouter), or try an in-browser model in CampusQuest.</span></p>
       <button id="open-settings-2" class="btn amber" type="button">🔑 Manage API key</button>
     </section>
 
@@ -166,6 +166,16 @@
             <h3>CampusQuest: ReAct Agent Lab</h3>
             <p>It's finals week at Northgate University. Guide Scout, a "blindfolded" AI assistant, through three missions: grounding answers in tools, chaining tool calls and recovering from a paper jam. Each mission ends with a short quiz.</p>
             <div class="lab-foot"><span>3 missions + sandbox</span><span>Open lab →</span></div>
+          </div>
+        </a>
+
+        <a class="card lab" href="toolsmith.html">
+          <div class="lab-art"><img src="train.svg" alt="" style="width:100%;height:100%;object-fit:cover"></div>
+          <div class="lab-body">
+            <div class="tags"><span class="tag">Tool design</span><span class="tag">Validation</span></div>
+            <h3>ToolSmith: Train Reservations</h3>
+            <p>Catch a train from Odense to Aarhus. Rewrite a tool description, fix a travel date and test which tickets the app will let an agent reserve.</p>
+            <div class="lab-foot"><span>3 exercises + quiz</span><span>Open lab →</span></div>
           </div>
         </a>
 
@@ -253,9 +263,9 @@
       $("banner-strong").textContent = cfg.ready ? "Live model connected." : "Optional: connect a live model.";
       $("banner-text").textContent = cfg.ready
         ? (info.local
-          ? `Labs will run ${cfg.model} on this computer, with no key. The first run downloads the model. You can still switch to the simulator inside each lab.`
+          ? `CampusQuest can run ${cfg.model} here after a model download. ToolSmith will use its simulator.`
           : `Labs will use ${cfg.model} from ${info.label} with your key${cfg.remembered ? "" : " (this tab only)"}. You can still switch to the simulator inside each lab.`)
-        : "Every lab has a built-in simulator. Add your own API key once here (Gemini, OpenAI, Claude or OpenRouter), or run a small model in your browser with no key, and the labs use a real model.";
+        : "Every lab has a built-in simulator. Add your own API key once here (Gemini, OpenAI, Claude or OpenRouter), or try an in-browser model in CampusQuest.";
     }
 
     function setMessage(text, kind) {

@@ -14,6 +14,9 @@ There is no build step, no package manager and no framework. Every file is serve
 | Path | Purpose |
 | --- | --- |
 | `index.html` | Course home page: lab list plus the model settings dialog (provider, API key, model). Plain HTML/CSS/JS. |
+| `shared/agent-runtime.js`, `shared/evaluator.js` | Shared attempt lifecycle, private history, paired evidence and counts. Both labs use classic scripts. |
+| `toolsmith.html`, `toolsmith.js`, `train.svg` | Train lab UI, declaration editor, fixed executor, synthetic timetable and artwork. |
+| `tests/labs.test.js` | Keyless Node tests for both labs and the two priority cloud adapters. |
 | `shared/providers.js` | Shared provider layer loaded by every page as a classic `<script>`; exposes `window.CourseProviders`. Handles settings storage, model lists and requests for Gemini, OpenAI, Anthropic and OpenRouter. |
 | `shared/model-picker.js` | Searchable model dropdown (`window.CourseModelPicker.attach(input)`) used by the settings forms instead of `<datalist>`. Load it after `providers.js` on any page with a model field. |
 | `shared/local-model-worker.js` | Module worker started by `providers.js` for the keyless `local` provider. Runs Transformers.js 4.2.0 (pinned, from jsDelivr) on WebGPU. |
@@ -48,11 +51,11 @@ Opening files directly (`file://`) mostly works, but browser storage is shared d
 
 ## Provider layer (`shared/providers.js`)
 
-- Labs keep conversation history in Gemini's `contents` shape: `{ role: "user" | "model", parts: [...] }` with `text`, `functionCall { id, name, args }` or `functionResponse { id, name, response }` parts.
-- `callModel({ provider, key, model, system, contents, tools, temperature })` returns `{ content, exchange }`. Append `content` to history unchanged: it carries a provider-native copy (`native`) that is replayed exactly (OpenAI reasoning items, Claude `tool_use` blocks, Gemini thought signatures).
+- The runtime keeps each attempt’s private conversation history in Gemini's `contents` shape: `{ role: "user" | "model", parts: [...] }` with `text`, `functionCall { id, name, args }` or `functionResponse { id, name, response }` parts.
+- `callModel({ provider, key, model, system, contents, tools, temperature, signal })` returns `{ content, exchange }`. Append `content` to history unchanged: it carries a provider-native copy (`native`) that is replayed exactly (OpenAI reasoning items, Claude `tool_use` blocks, Gemini thought signatures).
 - Tools are passed as Gemini-style declarations (upper-case types are fine); the module converts them to JSON Schema per provider.
 - Every tool result must carry the `id` of its call. `repairHistory()` adds placeholder results for unanswered calls because OpenAI, Anthropic and OpenRouter reject unpaired calls; keep it in the request path.
-- Parallel tool calls are disabled where the API allows it, since the labs run one tool per step.
+- Parallel tool calls are disabled wherever supported. The runtime rejects multiple calls before adding the turn to history. Keep the experimental local parser unchanged.
 - Pass `thoughts: true` to get shared reasoning: Gemini adds `thinkingConfig.includeThoughts` (2.5+ models), and OpenRouter's `message.reasoning` is returned. Both arrive as `{ text, thought: true }` parts, which are for display only. OpenRouter's `reasoning_details` is kept in `native` and sent back unchanged.
 - Don't send OpenRouter `provider.require_parameters`: free endpoints don't list `parallel_tool_calls`, so every free model would fail with 404 "No endpoints found that can handle the requested parameters".
 - `listModels()` marks OpenRouter models with zero price or a `:free` suffix as `free: true`. The cache key is versioned (`models:v2:`); bump it when the cached shape changes.
@@ -71,7 +74,7 @@ Opening files directly (`file://`) mostly works, but browser storage is shared d
 ## Adding a lab
 
 1. Create the lab page at the repo root (or in a folder, adjusting relative paths).
-2. Load `shared/providers.js` before the lab's own script, and read settings with `CourseProviders.getActiveConfig()`.
+2. Load `shared/providers.js`, `shared/agent-runtime.js` and `shared/evaluator.js` before the lab's own script, and read settings with `CourseProviders.getActiveConfig()`.
 3. Give it a back link to `index.html` and a simulator fallback.
 4. Add a card for it in the `.labs` grid in `index.html` and a row in the README's Labs table.
 
@@ -95,9 +98,9 @@ Neo-brutalist "arcade toybox": cream `#FFF6E0` background with a 20px dot grid, 
 
 ## Testing
 
-There is no automated test suite. Before pushing:
+Run `node --test tests/labs.test.js` from the repo root with Node 22+ before browser checks. The suite needs no keys. Before pushing:
 
-1. Syntax-check scripts: `node --check shared/providers.js shared/model-picker.js` (one file per call), and extract inline `<script>` blocks from changed HTML into a scratch file and run `node --check` on it.
+1. Syntax-check scripts: `node --check shared/providers.js` (one file per call), and extract inline `<script>` blocks from changed HTML into a scratch file and run `node --check` on it.
 2. Serve locally and exercise the change in a browser. To test the live path without real keys, replace `window.fetch` with a stub that returns provider-shaped responses (Gemini `candidates`, OpenAI `output`, Anthropic `content`, OpenRouter `choices`) and run a mission with `state.autoRun = true; await runReActLoop("...")`.
 3. Check the console for errors (a missing `favicon.ico` 404 is expected). Browsers cache `shared/*.js` across reloads, so after changing one confirm the page has the new code (e.g. call a changed function) before trusting a test.
 4. Run the key scan above.

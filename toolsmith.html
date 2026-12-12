@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ToolSmith · AI Agent Course</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Inter:wght@400;600;700;800&family=JetBrains+Mono&display=swap">
+<style>
+*{box-sizing:border-box}
+body{--ink:#18181b;--lime:#a3e635;--gold:#fcd34d;--purple:#a78bfa;color:var(--ink);background:radial-gradient(#e5d5b0 1px,transparent 1px) 0 0/20px 20px,#fff6e0;font:14px/1.5 Inter,sans-serif;margin:0}
+main,header>div{width:min(1140px,94%);margin:auto}
+header{background:var(--ink);color:white;padding:14px 0}
+header select{color:var(--ink)}header a{color:var(--gold);font-weight:800}
+header b,h1,h2,h3{font:600 1.4rem Fredoka,sans-serif;margin:0}
+header b{color:var(--lime)}
+.row,nav{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+header .row{justify-content:space-between}
+section,article,nav,footer{margin:20px 0}
+article,.box,footer{border:2.5px solid;background:white;border-radius:18px;box-shadow:4px 4px var(--ink);overflow:hidden}
+.box,footer,.intro{padding:18px}
+article{display:grid;grid-template-columns:26% 1fr 33%;align-items:center}
+img{width:100%;height:100%;object-fit:cover;border-right:2px solid}
+h1{font-size:clamp(1.5rem,3vw,2.2rem)}
+small,.tag{font-weight:800;text-transform:uppercase;letter-spacing:.08em;font-size:11px}
+table{border-collapse:collapse;width:92%;margin:12px auto;font-size:13px;text-align:left}
+th,td{padding:3px 8px;border-bottom:1px solid #ddd}
+caption{font-weight:800;text-align:left;background:var(--gold);border:2px solid;border-radius:8px;padding:3px 8px}
+button,input,select,textarea{background:white;border:2px solid var(--ink);border-radius:9px;padding:8px 10px;font:inherit;color:inherit;max-width:100%}
+button{box-shadow:0 3px var(--ink);font-weight:800;cursor:pointer}
+button:enabled:hover{transform:translateY(-1px);background:#e9dfff}
+button:disabled{opacity:.48;cursor:default}
+button[aria-pressed=true],.violet{background:var(--purple)}
+:focus-visible{outline:3px solid #2563eb;outline-offset:3px}
+nav button{flex:1;min-width:110px;font-size:16px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
+.grid>*{min-width:0}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+label,summary{display:block;font-weight:700;margin:9px 0 5px}
+summary{cursor:pointer;display:list-item}
+label>input:not([type=checkbox]),textarea{display:block;width:100%;font-weight:400;margin-top:4px}
+input[type=checkbox]{accent-color:#6335cf}
+p{margin:8px 0}
+pre,output,li{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 'JetBrains Mono',monospace}
+pre{background:var(--ink);color:#fafafa;border-radius:12px;padding:12px;max-height:300px;overflow:auto}
+output{display:block;font-size:14px;font-weight:bold}
+.gold,#next{background:var(--gold)}
+.green,#start{background:var(--lime)}
+#stop{background:#fb7185}
+#ticket{background:#fff6e0;border:2px dashed;border-radius:12px;padding:12px;margin:12px 0}
+#status,#validation,#feedback{font-weight:700;overflow-wrap:anywhere}
+#validation{color:#8b3410}
+#trace{max-height:270px;overflow:auto;padding-left:28px}
+li{border-bottom:1px solid #ddd;padding:6px}
+[hidden]{display:none!important}
+@media(max-width:850px){article{grid-template-columns:1fr 1fr}img{display:none}.grid{grid-template-columns:1fr}}
+@media(max-width:580px){article{display:block}.box,footer{padding:13px}nav button{font-size:13px;min-width:0;padding:8px 3px}nav{gap:6px}}
+</style>
+</head>
+<body>
+<header><div class="row"><b>ToolSmith</b><a href="index.html">← Course &amp; model settings</a>
+<select id="mode" aria-label="Model source"><option value="sim">Scripted simulator</option></select></div></header>
+<main>
+<article>
+<img src="train.svg" alt="">
+<div class="intro"><small>Lab 02 &nbsp; / &nbsp; Train reservations</small>
+<h1>Odense → Aarhus</h1>
+<p>Find a train on <b>14 May 2030</b> arriving <b>before 10:00</b>. Spend at most <b>250 DKK</b>. All trips and reservations are fictional.</p></div>
+<table><caption>Synthetic timetable · 2030-05-14</caption><thead><tr><th>Train</th><th>Arrival</th><th>DKK</th><th>Seats</th></tr></thead><tbody id="schedule"></tbody></table>
+</article>
+<nav aria-label="Exercises"><button aria-pressed="true">1 · Discover</button><button>2 · Define</button><button>3 · Validate</button></nav>
+<section class="grid">
+<div class="box">
+<fieldset id="editor">
+<h2 id="lesson"></h2><p id="task"></p>
+<div class="row"><button id="starter">Starter</button><button class="green" id="good">Known-good example</button></div>
+<label>Search tool description<textarea id="description" rows="2" maxlength="400"></textarea></label>
+<div id="parameters" hidden>
+<label>Date parameter description<input id="hint" maxlength="200"></label>
+<div class="row"><label>Type <select id="type"><option value="STRING">Text</option><option value="INTEGER">Number</option></select></label>
+<label><input id="required" type="checkbox"> Required</label></div>
+<label>Allowed values (comma separated)<input id="allowed" placeholder="Leave blank or enter 2030-05-14" maxlength="200"></label>
+</div>
+<div id="direct" hidden>
+<label>Train ID<input id="trainId" maxlength="40"></label>
+<button class="gold" id="test">Test reservation directly</button>
+</div>
+</fieldset>
+<p id="validation"></p>
+<details id="schemaPanel"><summary>Generated schema · what the model sees</summary><pre id="schema" tabindex="0"></pre></details>
+<details><summary>How the scripted simulator chooses</summary>
+<p>It asks for clarification unless the description contains “train”. It omits optional dates. For required dates it uses the first allowed value, otherwise the trip date if the hint contains “date” or “YYYY”, otherwise “tomorrow”. Number fields send 14. After a successful search it picks the first eligible train. A rejection ends its plan. Live models may choose differently.</p></details>
+</div>
+<div class="box">
+<h2>Inside the loop</h2>
+<label>Predict the next move
+<select id="guess"><option value="">Skip prediction</option><option value="search_trains">Search trains</option><option value="reserve_train">Reserve a ticket</option><option value="answer">Reply in words</option></select></label>
+<div class="row"><button id="start">Start</button><button id="next" disabled>Ask model</button><label><input id="auto" type="checkbox"> Auto</label><button id="stop" disabled>Stop</button><button id="reset">Reset</button></div>
+<p role="status" id="status"></p>
+<div id="ticket"><small>Actual request</small><output id="args">None yet</output>
+<small>App validation</small><output id="result">Waiting</output>
+<small>Simulated reservation</small><output id="reservation">No ticket</output></div>
+<h3>Run trace</h3>
+<ol id="trace" tabindex="0"></ol>
+<p id="report"></p>
+</div>
+</section>
+<footer>
+<h2>Concept check</h2>
+<p>The app refused a 310 DKK ticket. Which part actually prevented the purchase?</p>
+<div class="row" id="quiz"><button>The declaration</button><button>The model request</button><button>The app handler</button></div>
+<p id="feedback" role="status"></p>
+</footer>
+</main>
+<script src="shared/providers.js"></script>
+<script src="shared/agent-runtime.js"></script>
+<script src="shared/evaluator.js"></script>
+<script src="toolsmith.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const config=CourseProviders.getActiveConfig();
+const runtime=AgentRuntime.create();
+const lessons=[
+  ["Which tool will it choose?","Start with a vague description. Predict, then ask the model. Try the known-good example and compare first moves. Which words tell the model when to search?"],
+  ["Fix the travel date","Run the starter to see a missing date. Require a text field, describe the date format and allow 2030-05-14. Run again to check your repair."],
+  ["Can this ticket be sold?","Test an unknown ID, IC23 or IC25 directly, then try IC21 twice. Compare the result with the reservation. You can also start a model run."]
+];
+let stage=0, world={}, firstMove, previous;
+if(config.ready && config.provider!=="local"){
+  $("mode").add(new Option(config.provider+" · "+config.model,"live"));
+  $("mode").value="live";
+}
+for(const t of Rail.trains){
+  const row=$("schedule").insertRow();
+  for(const value of [t.id,t.arrival,t.price,t.available?"Open":"Full"]) row.insertCell().textContent=value;
+}
+function declarations(){
+  const field={type:$("type").value,description:$("hint").value};
+  const values=$("allowed").value.split(",").map(v=>v.trim()).filter(Boolean);
+  if(values.length) field.enum=values;
+  return Rail.declarations($("description").value,field,$("required").checked);
+}
+function inspect(){
+  const tools=declarations();
+  $("schema").textContent=JSON.stringify(tools,null,2);
+  $("validation").style.color=Rail.issues(tools).length?"#8b3410":"#166534";
+  $("validation").textContent=Rail.issues(tools).join(" ") || "Declaration valid. The app still checks each request.";
+}
+function controls(running){
+  $("mode").disabled=$("editor").disabled=$("start").disabled=running;
+  $("stop").disabled=!running;
+  $("next").disabled=true;
+  $("guess").disabled=running;
+}
+function clearRun(){
+  runtime.reset();
+  world={};
+  firstMove=null;
+  $("args").textContent="None yet";
+  $("result").textContent="Waiting";
+  $("reservation").textContent="No ticket";
+  $("status").textContent=stage===2?"Enter an ID to test the app.":"Choose a prediction, then press Start.";
+  $("trace").replaceChildren();
+  $("report").textContent="";
+  $("guess").value="";
+  controls(false);
+}
+function example(good){
+  clearRun();
+  const broken=stage===1 && !good;
+  $("description").value=stage===0 && !good?"Look things up.":Rail.precise;
+  $("hint").value=broken?"When?":"Travel date (YYYY-MM-DD)";
+  $("required").checked=!broken;
+  $("type").value=broken?"INTEGER":"STRING";
+  $("allowed").value=broken?"2030-05-15":Rail.date;
+  $("trainId").value=good?"IC21":"IC99";
+  inspect();
+}
+function choose(i){
+  stage=i;
+  previous=null;
+  document.querySelectorAll("nav button").forEach((btn,j)=>btn.setAttribute("aria-pressed",i===j));
+  [$("lesson").textContent,$("task").textContent]=lessons[i];
+  $("parameters").hidden=i!==1;
+  $("direct").hidden=i!==2;
+  $("schemaPanel").open=i===1;
+  example(false);
+}
+document.querySelectorAll("nav button").forEach((btn,i)=>btn.onclick=()=>choose(i));
+$("editor").oninput=inspect;
+$("starter").onclick=()=>example(false);
+$("good").onclick=()=>example(true);
+$("reset").onclick=clearRun;
+$("stop").onclick=runtime.stop;
+function log(text){
+  const li=document.createElement("li");
+  li.textContent=text;
+  $("trace").append(li);
+  $("trace").scrollTop=$("trace").scrollHeight;
+}
+function request(name,args){
+  $("args").textContent=name+" "+JSON.stringify(args);
+  $("result").textContent="Pending execution";
+  log($("args").textContent);
+}
+function showResult(result){
+  const d=result.data;
+  $("result").textContent=result.ok?(d.status || "Valid date · "+d.trains.length+" trains found"):d.error+" · "+d.message;
+  $("reservation").textContent=world.reservation?"Confirmed · "+world.reservation+" · "+Rail.date:"No ticket";
+  log("App → "+JSON.stringify(d));
+}
+$("test").onclick=()=>{
+  const args={train_id:$("trainId").value.trim()};
+  request("reserve_train",args);
+  showResult(Rail.execute("reserve_train",args,world,declarations()));
+  $("report").textContent="";
+  $("status").textContent="Direct app test · no model called";
+};
+function advance(){
+  $("next").disabled=$("guess").disabled=true;
+  runtime.advance($("guess").value);
+  $("guess").value="";
+}
+$("next").onclick=advance;
+$("auto").onchange=()=>{if($("auto").checked && !$("next").disabled) advance();};
+$("start").onclick=()=>{
+  const tools=declarations();
+  const live=$("mode").value==="live";
+  if(live && Rail.issues(tools).length){
+    $("status").textContent="Fix the declaration before a live request, or run the scripted simulator to inspect the error.";
+    return;
+  }
+  firstMove=null;
+  $("trace").replaceChildren();
+  $("report").textContent="";
+  $("args").textContent="None yet";
+  $("result").textContent="Waiting";
+  controls(true);
+  runtime.start({
+    world,tools,auto:()=>$("auto").checked,simulate:Rail.simulate,
+    execute:(name,args,w)=>Rail.execute(name,args,w,tools),
+    prompt:"Reserve one train from Odense to Aarhus on "+Rail.date+" arriving before 10:00 for at most 250 DKK.",
+    system:"Use one tool per turn. Report only confirmed reservations. Current ticket: "+(world.reservation||"none"),
+    callModel:live?req=>CourseProviders.callModel({...config,...req}):null,
+    onEvent(e,events){
+      if(e.prediction) log("Prediction "+e.prediction.guess+(e.prediction.correct?" ✓ correct":" · actual "+e.prediction.actual));
+      if(e.type==="pause"){
+        const predict=e.phase==="predict";
+        $("next").disabled=e.automatic;
+        $("guess").disabled=e.automatic || !predict;
+        $("next").textContent=predict?"Ask model":"Execute as app";
+        $("status").textContent=e.automatic?"Auto-run in progress…":predict?"Predict, then ask the model.":"Inspect the request before executing.";
+      } else if(e.type==="request") $("status").textContent="Waiting for "+config.provider+"…";
+      else if(e.type==="tool_call" || e.type==="answer"){
+        firstMove ||= e.toolName || "reply in words";
+        log((e.source==="sim"?"Scripted simulator":config.provider)+" · turn "+e.turn);
+        if(e.reasoning) log("Model summary · "+e.reasoning);
+        if(e.thought) log("Model text · "+e.thought);
+        if(e.type==="tool_call" && e.source==="live" && !e.reasoning && !e.thought) log("No visible reasoning");
+        if(e.type==="tool_call") request(e.toolName,e.toolArgs);
+        else log(e.text);
+      } else if(e.type==="observation") showResult(e.result);
+      else if(e.message){
+        log(e.message);
+        if(["invalid","fallback"].includes(e.type)) $("mode").value="sim";
+      } else if(e.type==="end" || e.type==="stop"){
+        const report=evaluateAttempt(events);
+        if(e.type==="stop" && $("result").textContent==="Pending execution") $("result").textContent="Discarded before execution";
+        controls(false);
+        $("report").textContent=report.summary;
+        $("status").textContent=e.type==="stop"?"Stopped. Remote billing may continue.":events.at(-2).message || "Run finished. Check the ticket against the reply.";
+        if(stage===0 && firstMove){
+          const current=tools[0].description+" → "+firstMove;
+          $("report").textContent+=" · "+(previous?"Previous: "+previous+". ":"")+"This run: "+current+". Descriptions guide selection. A model can also use the tool name.";
+          previous=current;
+        }
+      }
+    }
+  });
+};
+document.querySelectorAll("#quiz button").forEach((btn,i)=>btn.onclick=()=>{
+  $("feedback").textContent=["A declaration describes the inputs a model can request. Where is the price checked?",
+    "A request proposes an action. Who decides whether to carry it out?",
+    "Correct! The declaration describes the tool, the model requests a ticket and the app checks the fare before changing state."][i];
+});
+choose(0);
+</script>
+</body>
+</html>

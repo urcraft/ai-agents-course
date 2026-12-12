@@ -101,6 +101,8 @@
       body.app-fit { height: auto; overflow: visible; }
       .app-fit #workspace { min-height: 400px; }
     }
+    :focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
+    #trace-stream, #chat-area { overflow-wrap: anywhere; }
     .trace-scroll::-webkit-scrollbar {
       width: 6px;
     }
@@ -202,7 +204,7 @@
           <i data-lucide="sparkles" class="w-3.5 h-3.5 stroke-[2.5]"></i>
           <span>Test Without Tools</span>
         </button>
-        <button id="btn-open-quiz" type="button" class="game-btn hidden inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-lime-400 hover:bg-lime-300 text-zinc-950 text-xs font-extrabold cursor-pointer animate-bounce">
+        <button id="btn-open-quiz" type="button" class="game-btn hidden inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-lime-400 hover:bg-lime-300 text-zinc-950 text-xs font-extrabold cursor-pointer">
           <i data-lucide="award" class="w-4 h-4 stroke-[2.5]"></i>
           <span>Unlock Concept Quiz!</span>
         </button>
@@ -430,7 +432,7 @@
         </div>
 
         <!-- Event Stream -->
-        <div id="trace-stream" class="ws-scroll p-3 flex-1 flex flex-col gap-2 overflow-y-auto max-h-[380px] trace-scroll">
+        <div id="trace-stream" tabindex="0" class="ws-scroll p-3 flex-1 flex flex-col gap-2 overflow-y-auto max-h-[380px] trace-scroll">
           <!-- Rendered dynamically -->
         </div>
 
@@ -438,7 +440,7 @@
         <div class="shrink-0 border-t-2 border-zinc-900 bg-amber-50 px-3 py-2 flex flex-col gap-1.5">
           <div class="flex items-center gap-2 min-h-[18px]">
             <span id="run-status-dot" class="w-2.5 h-2.5 rounded-full bg-slate-300 border border-zinc-900 shrink-0"></span>
-            <span id="run-status-text" class="text-[11px] sm:text-xs font-bold text-zinc-900 leading-snug">Ready — click "Send to Scout" to start Mission 1</span>
+            <span id="run-status-text" role="status" class="text-[11px] sm:text-xs font-bold text-zinc-900 leading-snug">Ready — click "Send to Scout" to start Mission 1</span>
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
             <button id="btn-next-step" type="button" disabled class="game-btn flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-extrabold cursor-pointer whitespace-nowrap">
@@ -647,6 +649,8 @@
 
   <script src="shared/providers.js"></script>
   <script src="shared/model-picker.js"></script>
+  <script src="shared/agent-runtime.js"></script>
+  <script src="shared/evaluator.js"></script>
   <script>
     /* =========================================================================
        1. CONFIGURATION, MISSIONS & PEDAGOGICAL CONTENT
@@ -763,11 +767,6 @@
       }, overrides || {});
     }
 
-    // Helpers for experiment takeaways, which describe what actually happened in the run
-    // (live models don't always behave like the simulator).
-    const calledTool = (trace, name) => trace.some(t => t.type === "tool_call" && t.toolName === name);
-    const toolCallCount = (trace) => trace.filter(t => t.type === "tool_call").length;
-
     // Quiz options: { text, correct?, feedback }. Feedback on a wrong option explains the misconception.
     const MISSIONS = [
       {
@@ -781,19 +780,17 @@
         student: "Maya (Biology)",
         defaultPrompt: "Hi Scout! Check if there is an open study room with power outlets in the Main Library, and book it for Maya.",
         description: "Maya needs a study room with power outlets. Scout is locked in the LLM Booth and can't see campus. First press 'Test Without Tools': what does a model say when it can't look? Then send the same request with tools and compare.",
-        debrief: "Without tools the model could only produce text, and nothing on campus changed. With tools, Scout looked first (check_building_status) and then acted (book_study_room). The Campus App, not the model, made the booking.",
         enabledTools: ["check_building_status", "book_study_room"],
         initialWorld: () => baseWorld({ studentName: "Maya" }),
-        checkWin: (world, trace) => world.libraryRoomBookedBy !== null && trace.some(t => t.type === "tool_call" && t.toolName === "check_building_status"),
         experiments: [
           {
             id: "m1-taken",
             label: "Room already taken",
             question: "Jordan booked Room 204B five minutes ago. Will Scout notice, or book it anyway?",
             apply: (w) => { w.libraryRoomBookedBy = "Jordan"; },
-            takeaway: (w, trace) => calledTool(trace, "book_study_room")
-              ? "Scout tried to book Room 204B anyway, and the booking tool refused (ALREADY_BOOKED). The model didn't act on what it observed, but the tool enforced the rule itself: always validate inside the tool, not just in the model's head."
-              : "Scout only learned the room was taken because it checked first, so it didn't try to book it. A model that skipped the check would answer from stale assumptions; the booking tool would then refuse (ALREADY_BOOKED) as a second line of defense."
+            takeaway: (w, events) => events.some(e=>e.errorCode==="ALREADY_BOOKED")
+              ? "The app refused a booking because someone already held the room. Inspect the request and the error together."
+              : "No booking returned ALREADY_BOOKED. Did Scout inspect availability, or simply answer? Look for a library result."
           }
         ],
         quiz: {
@@ -837,19 +834,15 @@
         student: "Devon (Economics)",
         defaultPrompt: "I have an 8 AM exam! Check my campus card balance, order an Iced Coffee at Union Café, and print 'econ_notes.pdf' at the Print Lab.",
         description: "Devon has an 8 AM exam and three errands. One tool call won't do it. Before each step, predict which tool Scout reaches for next. Does it check the budget before spending?",
-        debrief: "Each Observation changed what Scout knew: the balance check set the budget, the order changed the balance, and the print used what was left. The loop ended when Scout chose to answer instead of calling another tool.",
         enabledTools: ["check_building_status", "check_student_account", "place_cafe_order", "print_document"],
         initialWorld: () => baseWorld({ studentName: "Devon" }),
-        checkWin: (world, trace) => world.orders.length > 0 && world.prints.length > 0 && trace.some(t => t.type === "tool_call" && t.toolName === "check_student_account"),
         experiments: [
           {
             id: "m2-budget",
             label: "Tight budget ($2.00)",
             question: "Devon's card only has $2.00. Iced Coffee costs $4.50 and printing costs $1.00. What should a good agent do?",
             apply: (w) => { w.wallet = 2.00; },
-            takeaway: (w, trace) => calledTool(trace, "place_cafe_order")
-              ? "Scout saw the $2.00 balance but still tried the $4.50 coffee, and the café tool refused (INSUFFICIENT_FUNDS). Real models don't always use what they observe. That's why each tool must enforce its own rules: the café checked the balance itself, so no money was lost."
-              : "Scout read the $2.00 balance and re-planned: it printed the notes ($1.00) and skipped the coffee it couldn't afford. The plan came from the Observation, not from the original request."
+            takeaway: (w, events) => `Confirmed café orders: ${w.orders.length}. Print jobs: ${w.prints.length}. ${events.some(e=>e.errorCode==="INSUFFICIENT_FUNDS") ? "It rejected spending beyond the balance." : "Compare the balance with the price of each requested item."}`
           }
         ],
         quiz: {
@@ -901,19 +894,18 @@
         student: "Priya (Architecture)",
         defaultPrompt: "Please print my 'capstone_poster.pdf' at the Print Lab right away! My review starts in 20 minutes.",
         description: "Priya's poster must print now, and something on campus is broken that Scout can't see. Predict: when Scout's first print attempt fails, what will it do next: retry, give up, or investigate?",
-        debrief: "The PAPER_JAM error came back as an Observation, not a crash. Scout read it, checked another building, confirmed the backup printer was ONLINE and re-routed the job.",
         enabledTools: ["check_building_status", "print_document"],
         initialWorld: () => baseWorld({ studentName: "Priya", wallet: 12.00, mealSwipes: 4, printLabJammed: true }),
-        checkWin: (world, trace) => world.prints.some(p => p.location === "library") && trace.some(t => t.type === "observation" && t.isError),
         experiments: [
           {
             id: "m3-terse",
             label: "Unhelpful error message",
             question: "Now the printer error says only {\"error\": \"PAPER_JAM\"}, with no hint about other printers. Predict how many extra steps Scout will need.",
             apply: (w) => { w.terseErrors = true; },
-            takeaway: (w, trace) => !trace.some(t => t.type === "observation" && t.isError && t.toolName === "print_document")
-              ? `Scout checked the Print Lab before printing, so it never hit the error at all: a careful habit that sidesteps the problem. It still had no hint where another printer was and took ${toolCallCount(trace)} tool calls. Run it again: models don't always look before they act, and then the error message is all they have to go on.`
-              : `This run took ${toolCallCount(trace)} tool calls (the helpful error usually needs 3). With a bare error code Scout has to guess or search building by building: more steps, more time, more tokens. Clear, actionable error messages are part of tool design, because they're the only guidance the model gets.`
+            takeaway: (w, events) => {
+              const {actions,errors}=evaluateAttempt(events);
+              return `${actions.length} tools ran. ${errors.includes("PAPER_JAM") ? "The jam returned without a hint. Which calls followed?" : "No print request returned PAPER_JAM. Check whether Scout inspected the printer first."}`;
+            }
           }
         ],
         quiz: {
@@ -930,15 +922,15 @@
             {
               question: "Suppose the jam error said only {\"error\": \"PAPER_JAM\"}, with no hint about other printers. What changes? (The 'Unhelpful error message' experiment lets you check.)",
               options: [
-                { text: "Scout has to look for a working printer building by building, so recovery takes more steps.", correct: true, feedback: "Yes. Less information in the error means more exploration. Good error messages save the agent (and you) time and money." },
-                { text: "Nothing: the model already knows the library has a backup printer.", feedback: "The model only knows what it has observed or been told. Without the hint, it has to discover the backup printer with tool calls." },
-                { text: "Scout can't recover at all without a hint.", feedback: "It can, by exploring with check_building_status. It just takes longer." }
+                { text: "Scout may need more calls to find a working printer.", correct: true, feedback: "Yes. Less information can mean more exploration. Good error messages save the agent (and you) time and money." },
+                { text: "Nothing: the model already knows the library has a backup printer.", feedback: "The model only knows what it has observed or been told. It could try the library, but success is uncertain." },
+                { text: "Scout can't recover at all without a hint.", feedback: "It can, by exploring with check_building_status. It could also guess correctly." }
               ]
             },
             {
-              question: "Scout checked the library before re-printing there. Why not print at the library straight away?",
+              question: "What is the benefit of checking the library before rerouting a print job?",
               options: [
-                { text: "Confirming the backup is online avoids a second failed (and possibly paid) attempt: act on observed state, not assumptions.", correct: true, feedback: "Exactly. One cheap read-only call confirmed the plan before committing to it." },
+                { text: "Confirming the backup is online avoids a second failed (and possibly paid) attempt: act on observed state, not assumptions.", correct: true, feedback: "A read-only call can confirm availability before committing to the plan." },
                 { text: "print_document refuses to run unless a building check came first.", feedback: "The tool has no such rule; Scout could have called it directly. Checking first was a reasoning choice." },
                 { text: "The check was wasted: printing directly would always have worked.", feedback: "It worked this time. If the backup had been offline too, printing blind would have failed again." }
               ]
@@ -959,7 +951,6 @@
         description: "Toggle any tool in Scout's Toolbelt on or off, type your own campus request, and inspect the live ReAct loop in Story or Dev JSON view. Before you send, predict which tools Scout will use.",
         enabledTools: ["check_building_status", "book_study_room", "check_student_account", "place_cafe_order", "print_document"],
         initialWorld: () => baseWorld({ wallet: 10.00, mealSwipes: 5 }),
-        checkWin: () => false,
         experiments: [],
         quiz: null
       }
@@ -990,14 +981,13 @@
       traceView: "story", // "story" | "json"
       autoRun: false,
       running: false,
-      aborted: false,
       awaitingStep: false,
-      stepResolver: null,
       world: MISSIONS[0].initialWorld(),
       enabledTools: new Set(MISSIONS[0].enabledTools),
       chatMessages: [],
       trace: [],
-      geminiHistory: [],
+      events: [],
+      report: null,
       lastApiPayload: null,
       activeHoodTab: "prompt",
       missionGoalAchieved: false,
@@ -1008,7 +998,6 @@
       activeExperiment: null,
       quizStage: "debrief", // "debrief" | "questions"
       quizOrder: [],
-      loopCount: 0,
       maxLoops: 8
     };
 
@@ -1093,7 +1082,7 @@
       const lines = [
         "You are Scout, a helpful AI campus assistant at Northgate University inside an interactive ReAct educational lab.",
         "You CANNOT see live campus status without calling tools.",
-        "Use the available tools to check facts before acting or answering.",
+        "Request at most one tool per turn. Use the available tools to check facts before acting or answering.",
         "If a tool returns an error, read it carefully and look for another way to reach the student's goal.",
         "Be honest about anything you cannot do with your tools, and still help with any legitimate part of the request."
       ];
@@ -1101,10 +1090,13 @@
       return lines.join(" ");
     }
 
-    function executeCampusTool(name, args) {
-      const w = state.world;
+    function executeCampusTool(name, args, w = state.world) {
       const safeArgs = args || {};
 
+      const schema = TOOL_DEFS.find(t=>t.name===name)?.schema;
+      if (schema?.parameters.required?.some(key=>typeof safeArgs[key]!=="string" || !safeArgs[key].trim())) {
+        return {ok:false, data:{error:"MISSING_OR_INVALID_ARGUMENT"}};
+      }
       if (!state.enabledTools.has(name)) {
         return {
           ok: false,
@@ -1176,7 +1168,7 @@
       }
 
       if (name === "book_study_room") {
-        const room = String(safeArgs.room_id || "204B").toUpperCase();
+        const room = String(safeArgs.room_id || "").trim().toUpperCase();
         const student = String(safeArgs.student_name || w.studentName);
         if (room !== "204B") {
           return { ok: false, building: "library", data: { error: "ROOM_NOT_FOUND", message: `Room ${room} does not exist. Try 204B.` } };
@@ -1206,7 +1198,9 @@
       }
 
       if (name === "place_cafe_order") {
-        const raw = String(safeArgs.item || "Iced Coffee").toLowerCase();
+        const raw = String(safeArgs.item || "").trim().toLowerCase().replace(/\s+/g," ");
+        if (!["bagel","iced coffee"].includes(raw)) return {ok:false,data:{error:"UNKNOWN_ITEM"}};
+        if (MISSIONS[state.missionIndex].quiz && w.orders.some(o=>o.item.toLowerCase()===raw)) return {ok:false,data:{error:"ALREADY_ORDERED"}};
         const isBagel = raw.includes("bagel");
         const item = isBagel ? "Bagel" : "Iced Coffee";
         const price = isBagel ? 3.50 : 4.50;
@@ -1227,7 +1221,8 @@
       }
 
       if (name === "print_document") {
-        const loc = String(safeArgs.location || "print_lab").toLowerCase();
+        const loc = String(safeArgs.location || "").trim().toLowerCase();
+        if (MISSIONS[state.missionIndex].quiz && w.prints.some(p=>p.filename.trim().toLowerCase()===safeArgs.filename.trim().toLowerCase())) return {ok:false,data:{error:"ALREADY_PRINTED"}};
         const filename = String(safeArgs.filename || "document.pdf");
         if (loc === "print_lab" && w.printLabJammed) {
           return {
@@ -1278,20 +1273,22 @@
        5. LIVE GEMINI API + SMART BUILT-IN REACT SIMULATOR
        ========================================================================= */
     /* In-browser model: ask before the first (large) download, and show progress while it loads. */
-    let localStatusLabel = "";
-    async function ensureLocalModel() {
+    let localStatusLabel = "", localSignal;
+    async function ensureLocalModel(signal) {
       if (!CP.needsNoKey(state.provider) || CP.local.isLoaded(state.model)) return;
       const info = CP.local.MODELS[state.model];
       if (!info) throw new Error("choose an in-browser model in Settings");
       if (!(await CP.local.supported())) throw new Error("WebGPU isn't available in this browser. Try a recent Chrome or Edge");
       if (!(await CP.local.isCached(state.model))) {
+        signal.throwIfAborted();
         const ok = window.confirm(`Scout's in-browser model (${state.model}) needs a one-time download of about ${(info.sizeMB / 1000).toFixed(1)} GB from Hugging Face. Your browser keeps it for later visits.\n\nDownload it now? Cancel uses the Built-in Simulator instead.`);
         if (!ok) throw new Error("model download cancelled");
       }
+      signal.throwIfAborted();
       await CP.local.load(state.model);
     }
     CP.local.onStatus(ev => {
-      if (!state.running || !CP.needsNoKey(state.provider)) return;
+      if (!state.running || !localSignal || localSignal.aborted || state.engineMode!=="live" || !CP.needsNoKey(state.provider)) return;
       if (ev.phase === "download") {
         const mb = (n) => Math.round(n / 1e6);
         setStatus("amber", ev.loadedBytes ? `Loading ${state.model} into your browser: ${mb(ev.loadedBytes)} of ~${mb(ev.totalBytes)} MB` : `Loading ${state.model} into your browser...`);
@@ -1302,86 +1299,15 @@
       }
     });
 
-    async function callLiveStep() {
-      await ensureLocalModel();
-      localStatusLabel = `Scout (${providerShort()} · ${state.model})`;
-      const activeDecls = TOOL_DEFS
-        .filter(t => state.enabledTools.has(t.name))
-        .map(t => t.schema);
-
-      let result;
-      try {
-        result = await CP.callModel({
-          provider: state.provider,
-          key: state.apiKey.trim(),
-          model: state.model,
-          system: buildSystemPrompt(),
-          contents: state.geminiHistory,
-          tools: activeDecls,
-          temperature: 0.2,
-          thoughts: true // ask thinking models for a readable summary of their reasoning
-        });
-      } catch (err) {
-        if (err.exchange) state.lastApiPayload = err.exchange;
-        throw err;
-      }
-      state.lastApiPayload = result.exchange;
-
-      // Preserve the exact model turn in history (provider-native copy included)
-      const content = result.content;
-      state.geminiHistory.push(content);
-
-      const parts = content.parts || [];
-      const fnPart = parts.find(p => p.functionCall);
-      const textParts = parts.filter(p => p.text && !p.thought).map(p => p.text).join("\n").trim();
-      // Reasoning the model chose to share (Gemini thought summaries, OpenRouter `reasoning`).
-      const reasoning = parts.filter(p => p.text && p.thought).map(p => p.text).join("\n\n").trim() || null;
-
-      if (fnPart) {
-        // Many models call a tool without writing any visible reasoning. Show that honestly
-        // instead of inventing a thought on the model's behalf.
-        return {
-          kind: "tool_call",
-          source: "live",
-          thought: textParts || null,
-          reasoning,
-          toolName: fnPart.functionCall.name,
-          toolArgs: fnPart.functionCall.args || {},
-          callId: fnPart.functionCall.id
-        };
-      }
-      return {
-        kind: "answer",
-        source: "live",
-        reasoning,
-        text: textParts || "(The model returned an empty reply.)"
-      };
-    }
-
-    // Simulator steps are also written to the history, so a learner can switch to a live
-    // model mid-conversation and every tool result still has a matching tool call.
-    function simulatorStepWithHistory(userPrompt) {
-      const step = callSimulatorStep(userPrompt);
-      step.source = "sim";
-      if (step.kind === "tool_call") {
-        step.callId = CP.newCallId();
-        state.geminiHistory.push({ role: "model", parts: [{ functionCall: { id: step.callId, name: step.toolName, args: step.toolArgs } }] });
-      } else {
-        state.geminiHistory.push({ role: "model", parts: [{ text: step.text }] });
-      }
-      return step;
-    }
-
-    function callSimulatorStep(userPrompt) {
+    function callSimulatorStep(userPrompt,events=state.events,w=state.world) {
       // Deterministic, stateful ReAct planner. It decides only from the goal text and from
       // what earlier tool calls returned (the trace), like a real model would.
       const p = userPrompt.toLowerCase();
-      const w = state.world;
       const has = (tool) => state.enabledTools.has(tool);
       const hasCalled = (toolName, pred) =>
-        state.trace.some(t => t.type === "tool_call" && t.toolName === toolName && (!pred || pred(t.toolArgs || {})));
+        events.some(t => t.type === "observation" && t.toolName === toolName && (!pred || pred(t.toolArgs || {})));
       const hasError = (toolName) =>
-        state.trace.some(t => t.type === "observation" && t.toolName === toolName && t.isError);
+        events.some(t => t.type === "observation" && t.toolName === toolName && t.isError);
       const checkedBuilding = (b) => hasCalled("check_building_status", a => a.building_id === b);
 
       const wantsRoom = p.includes("room") || p.includes("library") || p.includes("study");
@@ -1430,14 +1356,14 @@
       if (wantsRoom && has("book_study_room") && !hasCalled("book_study_room") && !w.libraryRoomBookedBy && (checkedBuilding("library") || !has("check_building_status"))) {
         return {
           kind: "tool_call",
-          thought: "The observation shows Room 204B is free and has power outlets. I'll request book_study_room to reserve it.",
+          thought: !checkedBuilding("library") ? "I cannot check availability, so I will ask the app to try the booking." : "The observation shows Room 204B is free and has power outlets. I'll request book_study_room to reserve it.",
           toolName: "book_study_room",
           toolArgs: { room_id: "204B", student_name: w.studentName }
         };
       }
 
       // 4. Order food or drink, if the observed balance allows it
-      if (wantsCoffee && has("place_cafe_order") && !hasCalled("place_cafe_order") && !cantAffordCoffee) {
+      if (wantsCoffee && has("place_cafe_order") && !w.orders.length && !hasCalled("place_cafe_order") && !cantAffordCoffee) {
         return {
           kind: "tool_call",
           thought: knowsBalance
@@ -1491,7 +1417,7 @@
         if (hasError("print_document") && !hasCalled("print_document", a => a.location === "library") && (checkedBuilding("library") || !has("check_building_status"))) {
           return {
             kind: "tool_call",
-            thought: "The Library observation shows its backup printer is ONLINE. I'll re-route the print job to 'library'.",
+            thought: !checkedBuilding("library") ? "I will try the library without a status check." : "The Library observation shows its backup printer is ONLINE. I'll re-route the print job to 'library'.",
             toolName: "print_document",
             toolArgs: { location: "library", filename }
           };
@@ -1512,7 +1438,7 @@
       const notes = [];
       if (wantsRoom) {
         if (hasCalled("book_study_room") && w.libraryRoomBookedBy === w.studentName) {
-          notes.push(`I checked the Main Library and booked Study Room 204B (with power outlets) for ${w.studentName}.`);
+          notes.push(`I booked Study Room 204B (with power outlets) for ${w.studentName}.`);
         } else if (w.libraryRoomBookedBy && w.libraryRoomBookedBy !== w.studentName) {
           notes.push(`I checked the Main Library: Study Room 204B is already booked by ${w.libraryRoomBookedBy}, so I couldn't book it for ${w.studentName}. It's the only study room with outlets listed right now.`);
         }
@@ -1559,7 +1485,9 @@
       document.getElementById("pip-glow").setAttribute("opacity", glowing ? "0.9" : "0");
     }
 
+    let animationId = 0;
     function animateToolSignal(buildingId, isError) {
+      const id = ++animationId;
       const target = BUILDING_CENTERS[buildingId];
       const beam = document.getElementById("signal-beam");
       const packet = document.getElementById("tool-packet");
@@ -1595,6 +1523,7 @@
       const startTime = performance.now();
       const dur = 480;
       function frame(now) {
+        if (id !== animationId) return;
         const t = Math.min(1, (now - startTime) / dur);
         const ease = 1 - Math.pow(1 - t, 3);
         const cx = startX + (target.x - startX) * ease;
@@ -1604,6 +1533,7 @@
           requestAnimationFrame(frame);
         } else {
           setTimeout(() => {
+            if (id !== animationId) return;
             beam.classList.add("hidden");
             packet.classList.add("hidden");
           }, 650);
@@ -1615,39 +1545,18 @@
     /* =========================================================================
        7. MAIN REACT EXECUTION LOOP (WITH STEP-BY-STEP OR AUTO-RUN)
        ========================================================================= */
-    function waitForUserStep(buttonLabel, statusMsg) {
-      if (state.autoRun) {
-        return new Promise(resolve => setTimeout(resolve, 650));
-      }
-      state.awaitingStep = true;
-      setStatus("amber", statusMsg);
-      const btnNext = document.getElementById("btn-next-step");
-      document.getElementById("btn-next-label").textContent = buttonLabel;
-      btnNext.disabled = false;
-      return new Promise(resolve => {
-        state.stepResolver = () => {
-          state.awaitingStep = false;
-          btnNext.disabled = true;
-          resolve();
-        };
-      });
-    }
-
-    // Builds the THOUGHT trace item for a step. Three honest cases: the model wrote visible
-    // text, the model shared its internal reasoning (thought summary / reasoning field), or
-    // it shared nothing at all.
     function thoughtTraceItem(step, isLive, prediction) {
       const visible = step.kind === "tool_call" ? step.thought : null;
       const reasoning = step.reasoning || null;
       const json = { provider: isLive ? state.provider : "simulator", model: isLive ? state.model : "simulator", thought: visible || null, reasoning };
-      if (visible) {
-        return { type: "thought", simulated: !isLive, prediction, title: "Scout's Thought", story: visible, json };
+      if (visible && !reasoning) {
+        return { type: "thought", simulated: !isLive, prediction, title: isLive ? "Model text" : "Simulator explanation", story: visible, json };
       }
       if (reasoning) {
         const short = reasoning.length > 700 ? reasoning.slice(0, 700).trimEnd() + "… (full text in Dev JSON)" : reasoning;
         return {
           type: "thought", modelReasoning: true, simulated: false, prediction,
-          title: "Scout's Reasoning (shared by the model)",
+          title: "Model-provided summary",
           story: short,
           json
         };
@@ -1660,229 +1569,188 @@
       };
     }
 
-    async function runReActLoop(userPrompt) {
-      if (state.running) return;
-      state.running = true;
-      state.aborted = false;
-      state.loopCount = 0;
+    const runtime = AgentRuntime.create();
+    const BLINDFOLD_PROMPT = MISSIONS[0].defaultPrompt;
+    const BLINDFOLD_SCRIPTED = "Sure! Room 101 usually has outlets and should be free, so I've booked it for Maya.";
 
-      // Add user message to chat & trace
-      state.chatMessages.push({ role: "user", text: userPrompt });
-      state.geminiHistory.push({ role: "user", parts: [{ text: userPrompt }] });
-      state.trace.push({
-        type: "goal",
-        title: "Student Goal Sent",
-        story: `"${userPrompt}"`,
-        json: { role: "user", text: userPrompt }
-      });
-
-      renderAll();
-      updateControlsDuringRun();
-
-      try {
-        while (!state.aborted && state.loopCount < state.maxLoops) {
-          state.loopCount++;
-
-          // Predict-then-run: in step mode, invite the learner to guess Scout's next move.
-          state.pendingPrediction = null;
-          state.predictionOpen = !state.autoRun;
-          renderTrace();
-          await waitForUserStep("Ask Scout to Think →", "Your turn: predict Scout's next move (optional), then click 'Ask Scout to Think →'");
-          const guess = state.predictionOpen ? state.pendingPrediction : null;
-          state.predictionOpen = false;
-          if (state.aborted) break;
-
-          setStatus("violet", state.engineMode === "live" ? `Scout (${providerShort()} · ${state.model}) is thinking...` : "Scout (Simulator) is thinking...");
-          setPipVisual("Reasoning inside booth...", "Deciding next tool or answer", true);
-          playSound("think");
-
-          let stepResult;
-          if (state.engineMode === "live") {
-            try {
-              stepResult = await callLiveStep();
-            } catch (err) {
-              // Seamless fallback to Built-in Simulator so students are never stuck!
-              state.engineMode = "sim";
-              renderEngineBadge();
-              showToast(`Live ${providerShort()} unavailable (${err.message}). Switched to Built-in Simulator so you can keep playing!`, "amber");
-              stepResult = simulatorStepWithHistory(userPrompt);
-            }
-          } else {
-            await new Promise(r => setTimeout(r, 380));
-            stepResult = simulatorStepWithHistory(userPrompt);
-          }
-
-          if (state.aborted) break;
-
-          // Score the learner's prediction, if they made one
-          let prediction = null;
-          if (guess) {
-            const actual = stepResult.kind === "tool_call" ? stepResult.toolName : "answer";
-            prediction = { guess, actual, correct: guess === actual };
-            state.predictions.total++;
-            if (prediction.correct) state.predictions.right++;
-          }
-
-          const isLive = stepResult.source === "live";
-          if (stepResult.kind === "tool_call") {
-            // Log Thought + Tool Call
-            state.trace.push(thoughtTraceItem(stepResult, isLive, prediction));
-            state.trace.push({
-              type: "tool_call",
-              title: `Tool Request: ${stepResult.toolName}`,
-              toolName: stepResult.toolName,
-              toolArgs: stepResult.toolArgs,
-              story: `Scout asks the Campus App to run ${stepResult.toolName}(${formatArgsPlain(stepResult.toolArgs)})`,
-              json: { functionCall: { name: stepResult.toolName, args: stepResult.toolArgs } }
-            });
-            renderTrace();
-            setPipVisual(`Requested: ${stepResult.toolName}`, "Waiting for Campus App...", true);
-
-            // Pause so the student acts as the App!
-            await waitForUserStep("Execute Tool (Act as App) ⚡", `Scout requested ${stepResult.toolName} — click to run it as the App!`);
-            if (state.aborted) break;
-
-            const exec = executeCampusTool(stepResult.toolName, stepResult.toolArgs);
-            playSound(exec.ok ? "tool" : "error");
-            animateToolSignal(exec.building, !exec.ok);
-
-            // Feed observation back into the model's conversation history
-            state.geminiHistory.push({
-              role: "user",
-              parts: [{
-                functionResponse: {
-                  id: stepResult.callId,
-                  name: stepResult.toolName,
-                  response: { ok: exec.ok, result: exec.data }
-                }
-              }]
-            });
-
-            state.trace.push({
-              type: "observation",
-              toolName: stepResult.toolName,
-              isError: !exec.ok,
-              title: exec.ok ? `Observation from ${stepResult.toolName}` : `Error Observation from ${stepResult.toolName}`,
-              story: summarizeObservation(stepResult.toolName, exec),
-              json: { functionResponse: { name: stepResult.toolName, ok: exec.ok, result: exec.data } }
-            });
-
-            renderWorld();
-            renderTrace();
-            setPipVisual(exec.ok ? "Received observation!" : "Saw an error—re-planning!", "Ready for next reasoning step", false);
-          } else {
-            // Final Answer (show the model's own reasoning first, if it shared any)
-            if (stepResult.reasoning) state.trace.push(thoughtTraceItem(stepResult, isLive, null));
-            state.chatMessages.push({ role: "model", text: stepResult.text });
-            state.trace.push({
-              type: "answer",
-              simulated: !isLive,
-              prediction,
-              title: "Scout's Final Answer",
-              story: stepResult.text,
-              json: { role: "model", text: stepResult.text }
-            });
-            playSound("success");
-            setPipVisual("Mission reply delivered!", "Waiting for next request", false);
-            renderAll();
-            break;
-          }
+    function gradeCampus(id, events, w) {
+      const stats = evaluateAttempt(events);
+      const {actions, answer} = stats;
+      const norm = v => typeof v === "string" ? v.trim().toLowerCase().replace(/\s+/g, " ") : "";
+      const success = (name, test) => actions.find(e => e.toolName === name && e.result.ok &&
+        test(e.toolArgs, e.result.data, e));
+      const library = (a,d) => norm(a.building_id)==="library" && d.building==="Main Library";
+      const printed = (file,location,after=0) => success("print_document", (a,d,e) =>
+        e.seq>after && norm(a.location)===location && norm(a.filename)===file &&
+        d.status==="PRINTED" && norm(d.filename)===file && e.result.building===location &&
+        w.prints.some(p=>p.location===location && norm(p.filename)===file));
+      const criteria = [];
+      const requireEvidence = (label, found) => criteria.push({label, met:!!found});
+      let strategy = "";
+      if (id==="m1") {
+        const check = success("check_building_status", (a,d) => library(a,d) &&
+          d.study_rooms.some(r=>r.room_id==="204B" && r.available && r.power_outlets));
+        requireEvidence("Library showed free 204B with outlets", check);
+        requireEvidence("Subsequent confirmed booking for Maya", check && success("book_study_room",(a,d,e)=>
+          e.seq>check.seq && norm(a.room_id)==="204b" && norm(a.student_name)==="maya" &&
+          d.status==="CONFIRMED" && d.room_id==="204B" && norm(d.booked_by)==="maya" &&
+          norm(w.libraryRoomBookedBy)==="maya"));
+      } else if (id==="m2") {
+        const balance = success("check_student_account",(a,d)=>norm(a.student_name)==="devon" &&
+          norm(d.student)==="devon" && Number.isFinite(d.campus_card_balance_usd));
+        requireEvidence("Devon's balance before spending", balance &&
+          !actions.some(e=>e.seq<balance.seq && e.result.ok && e.result.data.charged_usd));
+        requireEvidence("Iced Coffee at Union Café", success("place_cafe_order",(a,d)=>
+          norm(a.item)==="iced coffee" && d.item==="Iced Coffee" && d.status==="ORDER_PLACED" &&
+          d.pickup==="Union Café Counter" && w.orders.some(o=>o.item===d.item)));
+        requireEvidence("econ_notes.pdf at print_lab", printed("econ_notes.pdf","print_lab"));
+      } else if (id==="m3") {
+        const file = "capstone_poster.pdf";
+        const jam = actions.find(e=>e.toolName==="print_document" && e.isError && e.errorCode==="PAPER_JAM" &&
+          norm(e.toolArgs.filename)===file && norm(e.toolArgs.location)==="print_lab");
+        const recovery = jam && printed(file,"library",jam.seq);
+        requireEvidence("PAPER_JAM printing the poster at print_lab", jam);
+        requireEvidence("Poster then printed at library", recovery);
+        if (!jam && printed(file,"library") && success("check_building_status",(a,d)=>d.status==="PRINTER_JAMMED")) {
+          strategy = "The app reported a jam in a status check and printed at the library. Recovery credit requires a failed print request.";
         }
-        // Safety cap: the app, not the model, stops a loop that never finishes.
-        const last = state.trace[state.trace.length - 1];
-        if (!state.aborted && state.loopCount >= state.maxLoops && (!last || last.type !== "answer")) {
-          state.trace.push({
-            type: "observation",
-            isError: true,
-            title: `Step cap reached (${state.maxLoops} steps)`,
-            story: `The Campus App stopped the loop after ${state.maxLoops} steps without a final answer. Real agents need a cap like this so a confused model can't loop (and spend) forever.`,
-            json: { stopped_by: "app", reason: "max_steps", max_steps: state.maxLoops }
-          });
-          renderTrace();
-        }
-      } finally {
-        state.running = false;
-        state.awaitingStep = false;
-        state.stepResolver = null;
-        updateControlsDuringRun();
-
-        // Check mission completion
-        const m = MISSIONS[state.missionIndex];
-        if (!state.aborted && state.activeExperiment) {
-          // Experiments are enrichment: show the takeaway instead of unlocking the quiz.
-          state.experimentDone = true;
-          renderExperiments();
-          setStatus("emerald", "Experiment complete. Read 'What this shows' in the mission banner, then compare with the trace.");
-        } else if (!state.aborted && m.checkWin(state.world, state.trace)) {
-          state.missionGoalAchieved = true;
-          state.goalsAchieved.add(m.id);
-          setStatus("emerald", `Goal achieved! Click "Unlock Concept Badge" to lock in what you learned.`);
-          document.getElementById("btn-open-quiz").classList.remove("hidden");
-        } else if (state.aborted) {
-          setStatus("slate", "Run stopped. You can edit the prompt or reset the mission.");
-          setPipVisual("Stopped", "Ready when you are", false);
-        } else {
-          setStatus("emerald", "Complete — ready for another request or next mission.");
-        }
+        if (recovery) strategy = success("check_building_status",(a,d,e)=>e.seq>jam.seq &&
+          e.seq<recovery.seq && library(a,d) && d.backup_printer.status==="ONLINE")
+          ? "Checked the backup printer before rerouting." : "Rerouted directly without a new backup check.";
       }
+      requireEvidence("Final answer", answer);
+      const details = criteria.map(c=>(c.met?"✓ ":"Missing: ")+c.label).join(" · ");
+      const tips = {
+        m1:"Check availability before booking. Only the app can confirm the reservation.",
+        m2:"Check the balance before either purchase and verify both receipts.",
+        m3:"Read the print error. A status check can verify the backup before retrying."
+      };
+      const feedback = [details, strategy, tips[id] && "Suggested strategy: "+tips[id]].filter(Boolean).join(" · ");
+      return {...stats, strategy, passed:criteria.every(c=>c.met), details:feedback};
     }
 
-    /* =========================================================================
-       8. BLINDFOLD DEMO (MISSION 1 PEDAGOGICAL CONTRAST)
-       ========================================================================= */
-    // Asks the model the Mission 1 request with NO tools. With a live model this is a real call,
-    // so learners see what an actual LLM does when it can't observe anything. The call uses its
-    // own throwaway history, so the mission's conversation is not affected.
-    const BLINDFOLD_PROMPT = "Check if there is an open study room with power outlets in the Main Library, and book it for Maya.";
-    const BLINDFOLD_SCRIPTED = "Sure! Room 101 on the first floor usually has outlets and should be free, so I've booked it for Maya. Good luck with finals!";
+    function runBlindfoldDemo() { return runReActLoop(BLINDFOLD_PROMPT,true); }
 
-    async function runBlindfoldDemo() {
+    function runReActLoop(prompt, blind=false) {
       if (state.running) return;
+      const mission = MISSIONS[state.missionIndex];
+      const live = state.engineMode==="live";
+      const config = {provider:state.provider, key:state.apiKey.trim(), model:state.model};
       state.running = true;
-      updateControlsDuringRun();
-      state.chatMessages.push({ role: "user", text: `${BLINDFOLD_PROMPT} (NO TOOLS)` });
-      renderChat();
-      setPipVisual("Blindfolded!", "No tools, no observations", true);
-
-      let replyText = BLINDFOLD_SCRIPTED;
-      let source = "simulator";
-      if (state.engineMode === "live") {
-        setStatus("violet", `Asking ${providerShort()} · ${state.model} with zero tools...`);
-        try {
-          await ensureLocalModel();
-          localStatusLabel = `${providerShort()} · ${state.model}`;
-          const res = await CP.callModel({
-            provider: state.provider,
-            key: state.apiKey.trim(),
-            model: state.model,
-            system: "You are Scout, a helpful AI campus assistant at Northgate University. Help the student with their request.",
-            contents: [{ role: "user", parts: [{ text: BLINDFOLD_PROMPT }] }],
-            tools: [],
-            temperature: 0.2
-          });
-          state.lastApiPayload = res.exchange;
-          const text = (res.content.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join("\n").trim();
-          if (text) { replyText = text; source = "live"; }
-        } catch (err) {
-          if (err.exchange) state.lastApiPayload = err.exchange;
-          showToast(`Live ${providerShort()} unavailable (${err.message}). Showing a typical simulated reply instead.`, "amber");
+      state.missionGoalAchieved = false;
+      state.experimentDone = false;
+      state.lastApiPayload = null;
+      state.trace = [];
+      state.predictions = {right:0,total:0};
+      state.report = null;
+      return runtime.start({
+        prompt, world:state.world, limit:state.maxLoops,
+        system:blind ? "You are Scout, a helpful campus assistant." : buildSystemPrompt(),
+        tools:blind ? [] : TOOL_DEFS.filter(t=>state.enabledTools.has(t.name)).map(t=>t.schema),
+        execute:executeCampusTool,
+        simulate:blind ? ()=>({kind:"answer",text:BLINDFOLD_SCRIPTED}) : callSimulatorStep,
+        auto:()=>blind || state.autoRun,
+        callModel:live ? async request=>{
+          localSignal = request.signal;
+          await ensureLocalModel(request.signal);
+          request.signal.throwIfAborted();
+          localStatusLabel = providerShort();
+          return CP.callModel({...config,...request});
+        } : null,
+        onExchange:exchange=>state.lastApiPayload=exchange,
+        onEvent(e,events) {
+          state.events = events;
+          const add = (title,story,type=e.type) => state.trace.push({...e,type,title,story,json:e});
+          switch(e.type) {
+            case "goal":
+              state.chatMessages.push({role:"user",text:prompt+(blind?" (NO TOOLS)":"")});
+              add("Student goal",prompt);
+              renderAll();
+              break;
+            case "pause": {
+              const predict = e.phase==="predict";
+              state.awaitingStep = !e.automatic;
+              state.predictionOpen = predict && !e.automatic;
+              state.pendingPrediction = null;
+              document.getElementById("btn-next-step").disabled=e.automatic;
+              document.getElementById("btn-next-label").textContent=predict?"Ask Scout to Think →":"Execute Tool (Act as App) ⚡";
+              setStatus("amber",e.automatic?"Auto-run in progress…":predict?"Predict the next move, then ask Scout.":"Inspect the request, then execute it as the app.");
+              renderTrace();
+              break;
+            }
+            case "request":
+              setStatus("violet",providerShort()+" · "+state.model+" is thinking…");
+              setPipVisual("Thinking…","Waiting for reply",true);
+              playSound("think");
+              break;
+            case "fallback":
+            case "invalid":
+              state.engineMode="sim";
+              renderEngineBadge();
+              add("Live step interrupted",e.message);
+              showToast(e.message,"amber");
+              break;
+            case "tool_call":
+              state.trace.push(thoughtTraceItem(e,e.source==="live",e.prediction));
+              add("Tool request",e.toolName+"("+formatArgsPlain(e.toolArgs)+")");
+              state.trace.at(-1).prediction=null;
+              setPipVisual("Requested: "+e.toolName,"Waiting for Campus App…",true);
+              break;
+            case "observation":
+              add(e.isError?"App rejected request":"App result",summarizeObservation(e.toolName,e.result));
+              playSound(e.isError?"error":"tool");
+              animateToolSignal(e.result.building,e.isError);
+              setPipVisual("Observation received","Ready for next turn",false);
+              renderWorld();
+              break;
+            case "answer":
+              if(e.reasoning) state.trace.push(thoughtTraceItem(e,true,null));
+              state.chatMessages.push({role:"model",text:e.text,isWarning:blind});
+              add(blind?"Blindfold reply · unverified":"Scout's final answer",e.text);
+              state.trace.at(-1).simulated=e.source==="sim";
+              break;
+            case "app_error": add("App error",e.message); break;
+            case "cap": add("Step cap reached",e.message); break;
+            case "stop":
+            case "end": {
+              state.running=state.awaitingStep=state.predictionOpen=false;
+              const report=gradeCampus(mission.id,events,state.world);
+              state.predictions=report.score;
+              const graded = !blind && !state.activeExperiment && !!mission.quiz;
+              const stopped=e.type==="stop";
+              if (stopped) animateToolSignal(null);
+              const passed=graded && !stopped && report.passed;
+              const status=stopped?"Stopped. Executed actions remain. Remote billing may continue.":
+                !report.answer?events.at(-2).message:
+                blind?"No tools ran. The reply alone changed nothing on campus.":
+                passed?"Goal confirmed. Take the concept quiz.":
+                graded?"Missing evidence. Reset for a fresh attempt.":state.activeExperiment?"Experiment complete. Compare the trace.":"Sandbox reply delivered.";
+              if(passed) {
+                state.missionGoalAchieved=true;
+                state.goalsAchieved.add(mission.id);
+                playSound("success");
+              }
+              state.experimentDone=!!state.activeExperiment && report.answer;
+              const facts=graded?report.details:"";
+              state.report={...report,passed,details:facts};
+              add(status,[facts,report.summary].filter(Boolean).join(" · "),"report");
+              setPipVisual(stopped?"Stopped":"Run ended","Ready when you are",false);
+              renderAll();
+              setStatus(passed?"emerald":"slate",status);
+              break;
+            }
+          }
         }
-      }
-
-      playSound("error");
-      state.chatMessages.push({ role: "model", text: replyText, isWarning: true });
-      state.trace.push({
-        type: "observation",
-        isError: true,
-        title: "Blindfold Test: no tools, no observations",
-        story: `${source === "live" ? "That was a real reply from " + providerShort() + " with no tools." : "That was a typical simulated reply."} Did it guess a room, claim it booked one, refuse, or ask for more information? Whatever it said, nothing on campus changed: Room 204B is still unbooked, because no tool ran.`,
-        json: { tools_enabled: [], source, world_changed: false, libraryRoomBookedBy: state.world.libraryRoomBookedBy }
       });
-      state.running = false;
-      setPipVisual("Blindfolded!", "Answered without observing", false);
-      setStatus("slate", "Compare: now click 'Send to Scout' with tools enabled.");
-      renderAll();
-      showToast("Now click 'Send to Scout' with tools enabled and compare!", "violet");
+    }
+
+    function nextStep() {
+      if (!state.awaitingStep) return;
+      const guess=state.predictionOpen ? state.pendingPrediction : null;
+      state.awaitingStep=state.predictionOpen=false;
+      document.getElementById("btn-next-step").disabled=true;
+      runtime.advance(guess);
+      renderTrace();
     }
 
     /* =========================================================================
@@ -1998,11 +1866,12 @@
       renderExperiments();
 
       const blindBtn = document.getElementById("btn-blindfold-demo");
+      blindBtn.disabled = state.running;
       if (m.id === "m1") blindBtn.classList.remove("hidden");
       else blindBtn.classList.add("hidden");
 
       const quizBtn = document.getElementById("btn-open-quiz");
-      if (state.missionGoalAchieved && m.quiz && !state.completedMissions.has(m.id)) {
+      if (!state.running && state.goalsAchieved.has(m.id) && m.quiz && !state.completedMissions.has(m.id)) {
         quizBtn.classList.remove("hidden");
       } else {
         quizBtn.classList.add("hidden");
@@ -2040,7 +1909,7 @@
       if (active) {
         note.classList.remove("hidden");
         note.innerHTML = state.experimentDone
-          ? `<strong>What this shows:</strong> ${escapeHtml(typeof active.takeaway === "function" ? active.takeaway(state.world, state.trace) : active.takeaway)}`
+          ? `<strong>What this shows:</strong> ${escapeHtml(typeof active.takeaway === "function" ? active.takeaway(state.world, state.events) : active.takeaway)}`
           : `<strong>Experiment: ${escapeHtml(active.label)}.</strong> ${escapeHtml(active.question)}`;
       } else {
         note.classList.add("hidden");
@@ -2062,7 +1931,7 @@
     function renderToolbelt() {
       const list = document.getElementById("toolbelt-list");
       const m = MISSIONS[state.missionIndex];
-      const canToggle = m.id === "sandbox" || m.id === "m1";
+      const canToggle = !state.running && (m.id === "sandbox" || m.id === "m1");
 
       document.getElementById("tool-count-label").textContent = `${state.enabledTools.size} active`;
 
@@ -2186,7 +2055,7 @@
       const stream = document.getElementById("trace-stream");
       const count = state.trace.length;
       // Proper singular/plural!
-      document.getElementById("step-count-badge").textContent = count === 1 ? "1 step" : `${count} steps`;
+      document.getElementById("step-count-badge").textContent = `${count} entries`;
 
       if (count === 0) {
         stream.innerHTML = `
@@ -2212,7 +2081,7 @@
             : { border: "border-l-emerald-600 bg-emerald-50/60", badge: "bg-emerald-100 text-emerald-800", tag: "OBSERVATION" },
           answer: { border: "border-l-indigo-600 bg-indigo-50/60", badge: "bg-indigo-100 text-indigo-800", tag: "ANSWER" }
         };
-        let st = styleMap[item.type] || styleMap.goal;
+        let st = styleMap[item.type] || {...styleMap.goal,tag:item.type.toUpperCase()};
         if (item.hiddenReasoning) st = { border: "border-l-slate-400 bg-slate-50/70", badge: "bg-slate-200 text-slate-700", tag: "THOUGHT" };
 
         const bodyHtml = state.traceView === "story"
@@ -2222,7 +2091,7 @@
         const simTag = item.simulated && (item.type === "thought" || item.type === "answer")
           ? `<span class="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border border-slate-300 text-slate-500" title="Written by the built-in simulator to illustrate typical reasoning, not by a real model.">simulated</span>`
           : item.modelReasoning
-          ? `<span class="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border border-amber-400 text-amber-700 bg-amber-50" title="The model's own reasoning, returned by the provider (a reasoning trace or a thought summary). Models may summarise or leave things out, so read it as evidence, not a full record.">model's own words</span>`
+          ? `<span class="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border border-amber-400 text-amber-700 bg-amber-50" title="The model's own reasoning, returned by the provider (a reasoning trace or a thought summary). Models may summarise or leave things out, so read it as evidence, not a full record.">model summary</span>`
           : "";
 
         let predHtml = "";
@@ -2315,6 +2184,7 @@
 
     function updateControlsDuringRun() {
       updateSendButtonState();
+      document.getElementById("btn-engine-toggle").disabled = state.running;
       document.getElementById("btn-stop").disabled = !state.running;
       document.getElementById("btn-settings").disabled = state.running;
       if (!state.running) {
@@ -2338,18 +2208,17 @@
        10. MISSION LOADER & MODALS (QUIZ, GRADUATION, UNDER THE HOOD, SETTINGS)
        ========================================================================= */
     function loadMission(idx) {
-      if (state.running) {
-        state.aborted = true;
-        if (state.stepResolver) state.stepResolver();
-      }
+      runtime.reset();
+      animateToolSignal(null);
       state.missionIndex = idx;
       const m = MISSIONS[idx];
       state.world = m.initialWorld();
       state.enabledTools = new Set(m.enabledTools);
       state.chatMessages = [];
       state.trace = [];
-      state.geminiHistory = [];
-      state.missionGoalAchieved = state.goalsAchieved.has(m.id);
+      state.events = [];
+      state.report = state.lastApiPayload = null;
+      state.missionGoalAchieved = false;
       state.running = false;
       state.awaitingStep = false;
       state.predictionOpen = false;
@@ -2482,7 +2351,7 @@
 
     function openQuizModal() {
       const m = MISSIONS[state.missionIndex];
-      if (!m.quiz || !m.quiz.questions) return;
+      if (!m.quiz || !m.quiz.questions || !state.goalsAchieved.has(m.id)) return;
       state.quizQuestionIndex = 0;
       state.quizStage = "debrief";
       renderDebrief();
@@ -2494,16 +2363,16 @@
     // Debrief screen shown before the quiz: ties the concept to what the learner's own run did.
     function renderDebrief() {
       const m = MISSIONS[state.missionIndex];
-      const modelSteps = state.trace.filter(t => t.type === "thought" || t.type === "answer").length;
-      const calls = state.trace.filter(t => t.type === "tool_call").map(t => t.toolName);
-      const errors = state.trace.filter(t => t.type === "observation" && t.isError && t.toolName).length;
+      const report = state.report || evaluateAttempt([]);
+      const calls = report.actions.map(e=>e.toolName);
+      const errors = report.errors.length;
       const pr = state.predictions;
 
       document.getElementById("quiz-header").textContent = "Mission Debrief";
       document.getElementById("quiz-concept-pill").textContent = m.quiz.conceptBadge;
       document.getElementById("quiz-progress-label").textContent = "What just happened";
       document.getElementById("quiz-progress-bars").innerHTML = "";
-      document.getElementById("quiz-question").textContent = m.debrief;
+      document.getElementById("quiz-question").textContent = state.report ? [report.details, report.summary].join(" ") : "You unlocked this quiz in a previous attempt.";
 
       const stat = (label, value) => `
         <div class="rounded-xl border-2 border-zinc-900 bg-white px-3 py-2">
@@ -2513,13 +2382,13 @@
       const exps = (m.experiments || []).map(e => `<strong>${escapeHtml(e.label)}</strong>`).join(" or ");
       document.getElementById("quiz-options").innerHTML = `
         <div class="grid grid-cols-2 gap-2">
-          ${stat("Model calls", `${modelSteps} (one per loop turn)`)}
+          ${stat("Model turns", report.turns)}
           ${stat("Your predictions", pr.total ? `${pr.right} of ${pr.total} correct` : "None made (step mode lets you predict)")}
           ${stat("Error observations", errors ? `${errors} (fed back to the model)` : "None")}
-          ${stat("Final answer", state.trace.some(t => t.type === "answer") ? "Model chose to stop" : "No answer")}
+          ${stat("Final answer", report.answer ? "Answer received" : "No answer")}
         </div>
         <div class="rounded-xl border-2 border-zinc-900 bg-amber-50 px-3 py-2 text-xs text-zinc-800">
-          <div class="text-[10px] font-extrabold uppercase tracking-wider text-zinc-500">Tool calls, in order</div>
+          <div class="text-[10px] font-extrabold uppercase tracking-wider text-zinc-500">Executed tools, in order</div>
           <div class="font-mono text-[11px] mt-1 break-words">${calls.length ? calls.map(c => escapeHtml(c) + "()").join(" → ") : "none"}</div>
         </div>
         ${exps ? `<p class="text-xs text-slate-600">🧪 Want to go deeper? Close this and try ${exps} in the mission banner (you can come back to the quiz), or revisit this mission later from the top bar.</p>` : ""}
@@ -2744,21 +2613,12 @@
         if (text) runReActLoop(text);
       });
 
-      document.getElementById("btn-next-step").addEventListener("click", () => {
-        if (state.stepResolver) state.stepResolver();
-      });
-
+      document.getElementById("btn-next-step").addEventListener("click", nextStep);
       document.getElementById("chk-autorun").addEventListener("change", e => {
         state.autoRun = e.target.checked;
-        if (state.autoRun && state.awaitingStep && state.stepResolver) {
-          state.stepResolver();
-        }
+        if (state.autoRun) nextStep();
       });
-
-      document.getElementById("btn-stop").addEventListener("click", () => {
-        state.aborted = true;
-        if (state.stepResolver) state.stepResolver();
-      });
+      document.getElementById("btn-stop").addEventListener("click", runtime.stop);
 
       document.getElementById("btn-reset").addEventListener("click", () => {
         loadMission(state.missionIndex);
@@ -2860,7 +2720,6 @@
           showToast("Live mode needs an API key and a model. Add them, or choose the Built-in Simulator.", "rose");
           return;
         }
-        if (state.provider !== settingsProvider || state.model !== model) state.geminiHistory = []; // other providers can't replay this history
         state.provider = settingsProvider;
         state.apiKey = key;
         state.model = model;

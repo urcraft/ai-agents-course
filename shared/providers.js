@@ -172,21 +172,29 @@
   }
 
   async function requestJSON(url, init, timeoutMs) {
+    init.signal?.throwIfAborted();
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs || 60000);
-    let res;
+    let res, data;
+    const cancel = () => ctrl.abort();
+    init.signal?.addEventListener("abort", cancel, { once: true });
     try {
       res = await fetch(url, { ...init, signal: ctrl.signal });
+      data = await res.json().catch(() => ({}));
+      ctrl.signal.throwIfAborted();
     } catch (err) {
+      init.signal?.throwIfAborted();
       throw new Error(err.name === "AbortError" ? "request timed out" : "network error or the browser blocked the request");
     } finally {
       clearTimeout(timer);
+      init.signal?.removeEventListener("abort", cancel);
     }
-    const data = await res.json().catch(() => ({}));
+
     if (!res.ok || (data && data.error)) {
-      const err = new Error(errorMessage(data, res.status));
+      const secret = init.headers["x-goog-api-key"] || init.headers["x-api-key"] || init.headers.Authorization?.slice(7);
+      const message = errorMessage(data, res.status);
+      const err = new Error(secret && message.includes(secret) ? "HTTP " + res.status : message);
       err.status = res.status;
-      err.data = data;
       throw err;
     }
     return data;
@@ -248,9 +256,13 @@
   }
 
   function stripForGemini(contents) {
+    // Preserve IDs supplied by Gemini, but omit app-generated pairing IDs.
+    const nativeIds = new Set(contents.flatMap(c => c.native?.provider === "gemini"
+      ? c.native.value.parts.map(part => part.functionCall?.id).filter(Boolean) : []));
     return contents.map((c) => ({
       role: c.role,
       parts: (c.parts || []).map((p) => {
+        if (nativeIds.has(p.functionCall?.id || p.functionResponse?.id)) return p;
         if (p.functionCall) {
           const { id, ...rest } = p.functionCall;
           return { ...p, functionCall: rest };
@@ -477,13 +489,14 @@
     let native;
     if (p === "local") return normalizeLocal(data.text || "");
     if (p === "gemini") {
-      const cand = data.candidates && data.candidates[0];
-      if (!cand || !cand.content || !cand.content.parts) {
+      const cand = data?.candidates?.[0];
+      if (!Array.isArray(cand?.content?.parts)) {
         throw new Error(cand && cand.finishReason ? "model stopped: " + cand.finishReason : "empty model response");
       }
       // Keep Gemini's turn verbatim (it may hold thought signatures); add ids for the app.
       const content = {
         role: "model",
+        native: { provider: "gemini", value: cand.content },
         parts: cand.content.parts.map((part) => part.functionCall
           ? { ...part, functionCall: { ...part.functionCall, id: part.functionCall.id || newCallId() } }
           : part)
@@ -491,9 +504,11 @@
       return content;
     }
     if (p === "openai") {
+      if (!data) throw new Error("empty model response");
       if (data.status === "failed" || data.status === "incomplete") throw new Error("incomplete response (" + data.status + ")");
       native = data.output || [];
       for (const item of native) {
+        if (item.type === "reasoning") for (const summary of item.summary || []) parts.push({thought:true,text:summary.text});
         if (item.type === "function_call") parts.push({ functionCall: { id: item.call_id, name: item.name, args: parseArgs(item.arguments) } });
         if (item.type === "message") {
           for (const block of item.content || []) {
@@ -544,7 +559,7 @@
    *   exchange: request/response for "under the hood" views (no API key in it).
    *   On failure the thrown Error carries `exchange` too.
    */
-  async function callModel({ provider, key, model, system, contents, tools, temperature, thoughts }) {
+  async function callModel({ provider, key, model, system, contents, tools, temperature, thoughts, signal }) {
     if (!isProvider(provider)) throw new Error("unknown provider " + provider);
     if (needsNoKey(provider)) return callLocal({ model, system, contents, tools });
     if (!key) throw new Error("no API key set. Add one on the course home page or in Settings");
@@ -553,14 +568,18 @@
     const exchange = { provider: PROVIDERS[provider].label, endpoint: endpointFor(provider, model), request: body };
     try {
       const data = await requestJSON(exchange.endpoint, {
-        method: "POST",
+        method: "POST", signal, redirect: "error",
         headers: { ...headers(provider, key), "Content-Type": "application/json" },
         body: JSON.stringify(body)
       });
+      // Reject credential echoes before a response can reach history, trace or inspection UI.
+      if (key.length >= 12 && JSON.stringify(data).includes(JSON.stringify(key).slice(1, -1))) {
+        throw new Error("unsafe response");
+      }
       exchange.response = data;
       return { content: normalizeResponse(provider, data), exchange };
     } catch (err) {
-      if (err.data && !exchange.response) exchange.response = err.data;
+      if (err.status) exchange.response = { status: err.status };
       err.exchange = exchange;
       throw err;
     }
