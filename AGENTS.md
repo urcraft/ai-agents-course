@@ -14,9 +14,10 @@ There is no build step, no package manager and no framework. Every file is serve
 | Path | Purpose |
 | --- | --- |
 | `index.html` | Course home page: lab list plus the model settings dialog (provider, API key, model). Plain HTML/CSS/JS. |
-| `shared/agent-runtime.js`, `shared/evaluator.js` | Shared attempt lifecycle, private history, paired evidence and counts. Both labs use classic scripts. |
+| `shared/agent-runtime.js`, `shared/evaluator.js` | Shared attempt lifecycle, private history, paired evidence and counts. All labs use classic scripts. |
 | `toolsmith.html`, `toolsmith.js`, `train.svg` | Train lab UI, declaration editor, fixed executor, synthetic timetable and artwork. |
-| `tests/labs.test.js` | Keyless Node tests for both labs and the two priority cloud adapters. |
+| `memory-lane.html`, `memory-lane.css`, `memory-lane.js`, `memory.js`, `memo.svg` | Memory Lane UI and pure context, vault and comparison logic. Store only allowlisted exercise values in the opt-in vault. |
+| `tests/labs.test.js`, `tests/memory.test.js` | Keyless Node tests for the labs and cloud adapters. |
 | `shared/providers.js` | Shared provider layer loaded by every page as a classic `<script>`; exposes `window.CourseProviders`. Handles settings storage, model lists and requests for Gemini, OpenAI, Anthropic and OpenRouter. |
 | `shared/model-picker.js` | Searchable model dropdown (`window.CourseModelPicker.attach(input)`) used by the settings forms instead of `<datalist>`. Load it after `providers.js` on any page with a model field. |
 | `shared/local-model-worker.js` | Module worker started by `providers.js` for the keyless `local` provider. Runs Transformers.js 4.2.0 (pinned, from jsDelivr) on WebGPU. |
@@ -98,7 +99,7 @@ Neo-brutalist "arcade toybox": cream `#FFF6E0` background with a 20px dot grid, 
 
 ## Testing
 
-Run `node --test tests/labs.test.js` from the repo root with Node 22+ before browser checks. The suite needs no keys. Before pushing:
+Run `node --test tests/*.test.js` from the repo root with Node 22+ before browser checks. The suite needs no keys. Before pushing:
 
 1. Syntax-check scripts: `node --check shared/providers.js` (one file per call), and extract inline `<script>` blocks from changed HTML into a scratch file and run `node --check` on it.
 2. Serve locally and exercise the change in a browser. To test the live path without real keys, replace `window.fetch` with a stub that returns provider-shaped responses (Gemini `candidates`, OpenAI `output`, Anthropic `content`, OpenRouter `choices`) and run a mission with `state.autoRun = true; await runReActLoop("...")`.

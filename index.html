@@ -179,12 +179,15 @@
           </div>
         </a>
 
-        <div class="card lab soon" aria-label="More labs coming soon">
-          <div>
-            <h3>More labs coming soon</h3>
-            <p>New simulations will appear here as the course grows.</p>
+        <a class="card lab" href="memory-lane.html">
+          <div class="lab-art" style="background:#fcd34d;text-align:center"><img src="memo.svg" height="150" alt=""></div>
+          <div class="lab-body">
+            <div class="tags"><span class="tag">Memory</span><span class="tag">Context windows</span><span class="tag">Privacy</span></div>
+            <h3>Memory Lane: How Agents Remember</h3>
+            <p>Help Memo, a travel assistant, remember the right details. Rebuild a conversation, fit a trip into a small context window and fix a memory that went stale.</p>
+            <div class="lab-foot"><span>5 missions + sandbox</span><span>Open lab →</span></div>
           </div>
-        </div>
+        </a>
       </div>
     </section>
   </main>
@@ -263,7 +266,7 @@
       $("banner-strong").textContent = cfg.ready ? "Live model connected." : "Optional: connect a live model.";
       $("banner-text").textContent = cfg.ready
         ? (info.local
-          ? `CampusQuest can run ${cfg.model} here after a model download. ToolSmith will use its simulator.`
+          ? `CampusQuest can run ${cfg.model} here after a model download. ToolSmith and Memory Lane will use their simulators.`
           : `Labs will use ${cfg.model} from ${info.label} with your key${cfg.remembered ? "" : " (this tab only)"}. You can still switch to the simulator inside each lab.`)
         : "Every lab has a built-in simulator. Add your own API key once here (Gemini, OpenAI, Claude or OpenRouter), or try an in-browser model in CampusQuest.";
     }

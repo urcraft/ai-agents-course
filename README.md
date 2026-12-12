@@ -10,6 +10,7 @@ Interactive, in-browser labs for learning how AI agents reason, call tools and r
 | --- | --- |
 | [CampusQuest: ReAct Agent Lab](https://urcraft.github.io/ai-agents-course/campusquest_interactive_react_ai_agent_lab.html) | The ReAct loop (Thought → Action → Observation), function calling and error recovery, across three missions with quizzes. |
 | [ToolSmith](toolsmith.html) | Compare tool descriptions, repair a travel date and enforce a 250 DKK budget on a fictional Odense–Aarhus train trip. |
+| [Memory Lane](memory-lane.html) | Discover what reaches a model, repair a lossy summary and manage a fictional travel profile across five missions and a sandbox. |
 
 ### Try the labs
 
@@ -20,6 +21,14 @@ In CampusQuest, inspect the report at the end of each attempt. A claim alone can
 In ToolSmith, compare **Starter** with **Known-good example**. In Define, make the date required, choose Text, enter a date description and allow only `2030-05-14` or clear the allowed values. In Validate, try IC23, IC25 and IC21, then try IC21 again. Direct tests never call a model. All reservations are simulated.
 
 The script looks for “train” in the search description and otherwise asks for clarification. It omits optional dates, sends 14 for a number, and for text uses the first allowed value or the trip date if the hint contains “date” or “YYYY”. Otherwise it sends “tomorrow”. It chooses the first eligible search result. Live models may follow other routes. Invalid declarations can be exercised in the simulator and are blocked before live submission.
+
+### Memory Lane
+
+Follow the replayable **Guide** to predict what Memo sees. Choose a prediction, build the request and inspect its contents before sending. Auto sends after the prediction. A wrong prediction is fine. Completing each experiment and explaining it earns a badge. Progress stays in the tab session.
+
+The app controls history and the four memory operations. Review writes before saving, retrieve facts when building context, and use Keep or Delete to correct records. New chat clears messages and summaries. Each exercise has a separate vault. To test a refresh, opt in to browser storage in the vault. Uncheck it to remove the saved copy. Reset restores the exercise and removes its saved vault. **Erase all Memory Lane data** also clears badges and the guide preference. Course provider settings are separate.
+
+In the sandbox, add an exchange to history to test follow-up questions. Compare six scripted runs and inspect recall after starting a new chat. The simulator recognizes fixed fictional values by keyword and can misread negation. Estimates use four characters per token and exclude provider overhead. The teaching limit is enforced locally. Comparisons do not call a provider. In live mode, the selected provider receives the assembled request. Use fictional data only.
 
 ## API keys and providers
 
@@ -49,10 +58,10 @@ Run from the repository root. No install or build is required.
 python -m http.server 8765
 ```
 
-Open [the course](http://127.0.0.1:8765/) and select either lab. For keyless regression tests with Node 22.0 or later, run the following in a second terminal.
+Open [the course](http://127.0.0.1:8765/) and select a lab. For keyless regression tests with Node 22.0 or later, run the following in a second terminal.
 
 ```sh
-node --test tests/labs.test.js
+node --test tests/*.test.js
 ```
 
 Tests use simulated worlds, a headless JavaScript context and mocked Gemini and OpenAI responses. They do not read credentials or call paid APIs. For browser checks, use a fresh profile and exercise step mode, Auto, Stop, Reset and the quizzes. For optional live testing, select a provider and model in the course settings. Network or quota failures switch the run to the simulator and mark it mixed. Empty or multiple-action responses stop the attempt and select the simulator for a fresh start.

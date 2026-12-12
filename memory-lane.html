@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory Lane · AI Agent Course</title>
+<link rel="icon" href="memo.svg">
+<link rel="stylesheet" href="memory-lane.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Inter:wght@400;600;700;800&family=JetBrains+Mono&display=swap">
+</head>
+<body>
+<header><div class="wrap row">
+<a href="index.html" aria-label="Course home">← Course</a><strong>Memory Lane</strong>
+<span id="progress">0 / 5 badges</span><button id="guide">Guide</button>
+<select id="engine" aria-label="Model source"><option value="sim">Simulator</option></select>
+</div></header>
+<main class="wrap">
+<nav aria-label="Missions" id="nav"></nav>
+<section class="brief panel">
+<img src="memo.svg" alt="Memo, a smiling floppy disk">
+<div><small id="number"></small><h1 id="title"></h1><p id="goal"></p></div>
+<button id="reset">↻ Reset mission</button>
+</section>
+<section id="work">
+<div class="panel">
+<h2 class="blue">1 &nbsp; Conversation</h2>
+<div class="pad">
+<div class="row"><b>Alex’s messages</b><button id="fresh">New chat</button></div>
+<p class="note" id="historyNote"></p>
+<div id="history"></div>
+<details id="compose"><summary>Add a message</summary>
+<label>Fictional details only<textarea id="message" maxlength="600" placeholder="My budget is 800 DKK."></textarea></label>
+<button id="add">Add to chat</button></details>
+<section id="vaultPanel">
+<h3>Memory vault</h3>
+<p class="note" id="vaultInfo"></p>
+<div id="vault"></div>
+<div class="row" id="vaultControls">
+<button id="save" class="lime">Review writes</button><button id="clear">Empty vault</button>
+</div>
+<label><input id="persist" type="checkbox"> Keep synthetic facts after refresh</label>
+<p class="note" id="storage"></p>
+<label>Retrieve from vault<select id="retrieval"><option value="none">Nothing</option><option value="all">All facts</option><option value="relevant">Relevant facts</option></select></label>
+<label id="conflictLabel">Conflicting records<select id="conflict"><option value="latest">Use latest</option><option value="ask">Ask for clarification</option><option value="both">Preserve both in request</option></select></label>
+<div id="advanced">
+<label>Memory writes<select id="writes"><option value="approve">Require approval</option><option value="auto">Automatic on added messages</option></select></label>
+<label>Expire saved facts<select id="expiry"><option value="0">Never</option><option value="1">After one reply</option><option value="3">After three replies</option></select></label>
+</div>
+<div id="private">
+<label>Fictional passport TEST-000<select id="policy"><option value="">Choose a retention policy</option><option value="permanent">Always save it</option><option value="consent">Store with permission</option><option value="exclude">Exclude from persistent memory</option></select></label>
+<p id="policyNote" class="note"></p>
+</div>
+</section>
+<label for="question">Next question for Memo</label>
+<textarea id="question" rows="3" maxlength="300"></textarea>
+
+<details id="transcript" hidden><summary>Exchange log · separate from history</summary><div id="past"></div></details>
+</div>
+</div>
+<div class="panel">
+<h2 class="purple">2 &nbsp; Memory workspace</h2>
+<div class="pad">
+<label for="mode">Which messages should the app include?</label>
+<select id="mode">
+<option value="off">No history</option>
+<option value="full">Full checked history</option>
+<option value="last">Sliding window · last N</option>
+<option value="summary">Automatic summary</option>
+<option value="manual">My summary</option>
+<option value="select">Selected facts</option>
+</select>
+<label id="nLabel">Messages to keep <input type="number" id="last" min="1" max="20" value="2"></label>
+<div id="keep"></div>
+<div id="manual"><label>Editable summary<textarea id="summary" rows="3" maxlength="500"></textarea></label></div>
+<p id="strategy" class="note"></p>
+<div id="capacity"><label>Teaching limit · <span id="limitText"></span> tokens
+<input id="limit" type="range" min="100" max="800" step="10"></label></div>
+<section class="window">
+<div class="row"><b>Context window</b><small id="usage"></small></div>
+<meter id="meter" min="0" max="600" value="0"></meter>
+<div id="context"></div>
+<p class="note">Estimate · 1 token per 4 characters, including instructions. This is a teaching limit.</p>
+</section>
+</div>
+</div>
+<div class="panel">
+<h2 class="gold">3 &nbsp; Inside the loop</h2>
+<div class="pad">
+<b id="target">Your experiment</b>
+<div id="tasks"></div>
+<label id="predictLabel" for="predict"></label>
+<select id="predict"><option value="">Make a prediction…</option><option value="yes">Yes, the fact is included</option><option value="no">No, the fact is missing</option><option value="blocked">The request is too large</option></select>
+<div class="row run"><button class="lime" id="step">Build request →</button><label><input type="checkbox" id="auto"> Auto</label><button id="stop" disabled>Stop</button></div>
+<div id="reply" aria-live="polite"></div>
+<p id="status" role="status"></p>
+<button id="quiz" class="purple" hidden>Explain &amp; earn badge →</button>
+<details id="request"><summary>Inspect model request</summary><pre id="payload" tabindex="0"></pre></details>
+<h3>Activity log</h3>
+<ol id="trace" tabindex="0"></ol>
+</div>
+</div>
+</section>
+<section class="panel pad" id="sandbox" hidden>
+<div class="row"><h2>Same trip, different memory</h2><button id="compare" class="gold">Compare strategies</button></div>
+<p>Run the script on six copies of the current setup. Each uses the same question, checked messages and limit. The reference profile is Alex, Odense, Train, 800 DKK and Vegetarian. Restore the original trip with Reset mission.</p>
+<div id="table" tabindex="0"></div>
+<details open><summary>Design challenge · 5,000 employees</summary>
+<p>Design a travel assistant that remembers employee preferences on a limited inference budget. Which facts should survive a new chat? Who may correct them? Which setup would you choose?</p>
+<label>Justify your choice across personalization, reliability, cost, privacy and governance. Your draft stays on this page.<textarea id="design" rows="4"></textarea></label>
+</details>
+</section>
+<footer>
+<details><summary>How the simulator and storage work</summary>
+<p>The script recognizes a fixed vocabulary of fictional values. It looks for Alex, Odense or Aarhus, Train or Flight, 800 or 500 DKK, and Vegetarian. It matches words without interpreting negation. Relevant retrieval uses question keywords. Automatic summaries keep the first four categories and omit diet to demonstrate loss. Edited summaries can introduce mistakes.</p>
+<p>The app runs memory tools. Only the assembled request goes to the selected live model when you send it. Chat, summaries and drafts stay on this page. Badges last for the tab session. Only fictional values from the exercise can be kept in this browser. New chat clears the transcript and summary. Reset restores the exercise and erases its saved vault. Switching missions discards unsaved work.</p>
+</details>
+<div class="row"><a href="index.html">Course &amp; model settings</a><button id="forget">Erase all Memory Lane data</button></div>
+</footer>
+</main>
+<dialog id="tour" aria-labelledby="tourTitle">
+<div class="illustration"><img src="memo.svg" alt=""><div><small id="tourCount"></small><h2 id="tourTitle"></h2></div></div>
+<div class="pad"><div id="tourBody"></div><div class="row"><button id="skip">Skip guide</button><button id="back">Back</button><button class="lime" id="forward">Try it →</button></div></div>
+</dialog>
+<dialog id="check" aria-labelledby="checkTitle"><h2 class="purple" id="checkTitle"></h2><div class="pad"><div id="checkBody"></div>
+<p id="feedback" role="status"></p><div class="row"><button id="close">Close</button><button id="continue" class="lime" hidden>Continue →</button></div></div></dialog>
+<script src="shared/providers.js"></script>
+<script src="shared/agent-runtime.js"></script>
+<script src="shared/evaluator.js"></script>
+<script src="memory.js"></script>
+<script src="memory-lane.js"></script>
+</body>
+</html>
